@@ -1,0 +1,242 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global Default-Deny Catch-All
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Phase 3: Hardened Global Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isVerifiedUser() && request.auth.uid == uid;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'sunilkumar8433256@gmail.com' ||
+        request.auth.token.email == 'sittukumar8433250@gmail.com'
+      );
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // Pillar 2: Entity Validation Blueprints (Synchronized with firebase-blueprint.json)
+    function isValidAdminRecord(data, uid) {
+      return data.keys().hasAll(['uid', 'role', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'role', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.uid == uid &&
+        data.role is string &&
+        data.role.size() >= 1 &&
+        data.role.size() <= 20 &&
+        data.role in ['super_admin', 'admin'] &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidUserPreferences(data) {
+      return data.keys().hasAll([
+          'ownerId', 'theme', 'defaultModel', 'defaultConcurrency',
+          'defaultExportFormat', 'defaultLanguage', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'theme', 'defaultModel', 'defaultConcurrency',
+          'defaultExportFormat', 'defaultLanguage', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        (data.ownerId == request.auth.uid || isAdmin()) &&
+        data.theme is string &&
+        data.theme.size() >= 1 &&
+        data.theme.size() <= 10 &&
+        data.theme in ['light', 'dark'] &&
+        data.defaultModel is string &&
+        data.defaultModel.size() >= 2 &&
+        data.defaultModel.size() <= 64 &&
+        data.defaultConcurrency is number &&
+        data.defaultConcurrency >= 1 &&
+        data.defaultConcurrency <= 10 &&
+        data.defaultExportFormat is string &&
+        data.defaultExportFormat.size() >= 2 &&
+        data.defaultExportFormat.size() <= 10 &&
+        data.defaultExportFormat in ['pdf', 'docx', 'xlsx', 'csv', 'json', 'txt', 'md', 'html'] &&
+        data.defaultLanguage is string &&
+        data.defaultLanguage.size() >= 2 &&
+        data.defaultLanguage.size() <= 64 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWorkspaceBatchSync(data) {
+      return data.keys().hasAll([
+          'ownerId', 'batchId', 'title', 'subject', 'status',
+          'totalQuestions', 'completedQuestions', 'failedQuestions',
+          'aiModel', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'batchId', 'title', 'subject', 'status',
+          'totalQuestions', 'completedQuestions', 'failedQuestions',
+          'aiModel', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        (data.ownerId == request.auth.uid || isAdmin()) &&
+        data.batchId is number &&
+        data.batchId >= 1 &&
+        data.title is string &&
+        data.title.size() >= 1 &&
+        data.title.size() <= 160 &&
+        data.subject is string &&
+        data.subject.size() >= 1 &&
+        data.subject.size() <= 80 &&
+        data.status is string &&
+        data.status.size() >= 1 &&
+        data.status.size() <= 20 &&
+        data.status in ['pending', 'queued', 'processing', 'paused', 'completed', 'partial', 'failed', 'cancelled', 'archived'] &&
+        data.totalQuestions is number &&
+        data.totalQuestions >= 0 &&
+        data.totalQuestions <= 100000 &&
+        data.completedQuestions is number &&
+        data.completedQuestions >= 0 &&
+        data.completedQuestions <= 100000 &&
+        data.failedQuestions is number &&
+        data.failedQuestions >= 0 &&
+        data.failedQuestions <= 100000 &&
+        data.aiModel is string &&
+        data.aiModel.size() >= 2 &&
+        data.aiModel.size() <= 64 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidExportHistoryItem(data) {
+      return data.keys().hasAll([
+          'ownerId', 'batchId', 'title', 'format', 'questionCount', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'batchId', 'title', 'format', 'questionCount', 'createdAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.batchId is number &&
+        data.batchId >= 0 &&
+        data.title is string &&
+        data.title.size() >= 1 &&
+        data.title.size() <= 160 &&
+        data.format is string &&
+        data.format.size() >= 2 &&
+        data.format.size() <= 10 &&
+        data.format in ['pdf', 'docx', 'xlsx', 'csv', 'json', 'txt', 'md', 'html'] &&
+        data.questionCount is number &&
+        data.questionCount >= 0 &&
+        data.questionCount <= 100000 &&
+        data.createdAt is timestamp;
+    }
+
+    // Collection 1: /admins/{uid}
+    match /admins/{uid} {
+      allow get: if isVerifiedUser() && isValidId(uid) && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isBootstrappedAdmin() &&
+        isValidId(uid) &&
+        isValidAdminRecord(incoming(), uid) &&
+        incoming().createdAt == request.time;
+      allow update: if isBootstrappedAdmin() &&
+        isValidId(uid) &&
+        isValidAdminRecord(incoming(), uid) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['role']);
+      allow delete: if isBootstrappedAdmin() && isValidId(uid);
+    }
+
+    // Collection 2: /userPreferences/{uid}
+    match /userPreferences/{uid} {
+      allow get: if isVerifiedUser() && isValidId(uid) && (request.auth.uid == uid || isAdmin());
+      allow list: if isVerifiedUser() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isOwner(uid) &&
+        isValidId(uid) &&
+        isValidUserPreferences(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(uid) &&
+        isValidUserPreferences(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (isOwner(uid) && incoming().diff(existing()).affectedKeys().hasOnly([
+            'theme', 'defaultModel', 'defaultConcurrency', 'defaultExportFormat', 'defaultLanguage', 'updatedAt'
+          ]))
+        );
+      allow delete: if isVerifiedUser() && isValidId(uid) && (isOwner(uid) || isAdmin());
+    }
+
+    // Collection 3: /workspaceSync/{docId}
+    match /workspaceSync/{docId} {
+      allow get: if isVerifiedUser() && isValidId(docId) && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser() &&
+        isValidId(docId) &&
+        isValidWorkspaceBatchSync(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(docId) &&
+        isValidWorkspaceBatchSync(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().batchId == existing().batchId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid &&
+            existing().status != 'archived' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'subject', 'status', 'totalQuestions', 'completedQuestions', 'failedQuestions', 'aiModel', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isVerifiedUser() && isValidId(docId) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // Collection 4: /exportHistory/{exportId}
+    match /exportHistory/{exportId} {
+      allow get: if isVerifiedUser() && isValidId(exportId) && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser() &&
+        isValidId(exportId) &&
+        isValidExportHistoryItem(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isVerifiedUser() && isValidId(exportId) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+  }
+}

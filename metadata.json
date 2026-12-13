@@ -1,0 +1,6 @@
+{
+  "name": "Earthpuls — AI MCQ Processing Platform",
+  "description": "Enterprise AI-powered MCQ formatting, solving, PDF extraction, review workflow, and multi-format export SaaS platform.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

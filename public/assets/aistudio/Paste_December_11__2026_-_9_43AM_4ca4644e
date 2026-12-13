@@ -1,0 +1,1162 @@
+# MASTER DEVELOPMENT PROMPT — PROFESSIONAL AI MCQ PROCESSING SAAS PLATFORM
+
+## 1. ROLE AND PROJECT OBJECTIVE
+
+Act as a senior full-stack software engineer, AI integration specialist, database architect, UI/UX designer, cybersecurity engineer, and DevOps engineer.
+
+Build a complete, production-ready, enterprise-grade AI-powered MCQ formatting, question-solving, PDF extraction, and team collaboration SaaS platform.
+
+Use the attached Earthpuls website screenshots as functional references. Understand every visible feature and workflow, but do not simply copy the outdated interface.
+
+Redesign the entire application with a premium, modern, professional SaaS interface, a scalable backend, reliable AI processing, secure authentication, and comprehensive error handling.
+
+The application must work with real APIs, real databases, real authentication, and persistent background processing.
+
+Do not create a frontend-only prototype.
+
+Do not use fake statistics, mock AI responses, dummy authentication, non-functional buttons, or hardcoded processing results.
+
+Use Earthpuls as the temporary project name, but make the branding configurable from the admin panel.
+
+---
+
+## 2. TECHNOLOGY STACK
+
+### Frontend
+- Next.js with TypeScript
+- React
+- Tailwind CSS
+- Shadcn UI
+- Lucide React icons
+- TanStack Query
+- React Hook Form
+- Zod validation
+- Recharts for analytics
+- KaTeX for mathematical equations
+
+### Backend
+- Python FastAPI
+- REST APIs
+- Pydantic validation
+- SQLAlchemy ORM
+- Alembic database migrations
+- Celery background workers
+- Redis for job queues and caching
+
+### Database and Authentication
+- PostgreSQL
+- Supabase Authentication
+- Role-based access control
+- Supabase Storage or compatible private object storage
+
+### PDF and Document Processing
+- PyMuPDF
+- PDFPlumber
+- Tesseract OCR with Hindi and English language support
+- Optional AI vision-based extraction
+- Python-docx
+- OpenPyXL
+- ReportLab or a Unicode-compatible PDF rendering engine
+
+### Deployment
+- Vercel for frontend
+- VPS or suitable backend hosting for FastAPI
+- Redis and persistent background workers
+- Docker and Docker Compose
+- Nginx reverse proxy where required
+- HTTPS and secure environment variables
+
+Use compatible stable package versions and maintain dependency lock files.
+
+---
+
+## 3. PROFESSIONAL UI/UX REQUIREMENTS
+
+Create a premium SaaS design comparable to modern enterprise productivity platforms.
+
+Design requirements:
+
+- Clean and minimal interface
+- Professional typography
+- Responsive desktop, tablet, and mobile layouts
+- Collapsible left sidebar
+- Sticky top navigation
+- Light and dark mode
+- Smooth and subtle animations
+- Loading skeletons
+- Toast notifications
+- Accessible forms
+- Professional empty states
+- Confirmation dialogs
+- Clear error messages
+- Keyboard navigation
+- Consistent spacing and typography
+
+Use the following color palette:
+
+- Primary: #0D9488
+- Secondary: #10B981
+- Light background: #F8FAFC
+- Dark background: #0F172A
+- Success: #16A34A
+- Warning: #F59E0B
+- Error: #DC2626
+
+Use Inter or Plus Jakarta Sans for English and Noto Sans Devanagari for Hindi.
+
+Avoid excessive gradients, oversized cards, unnecessary animations, and cluttered layouts.
+
+---
+
+## 4. APPLICATION NAVIGATION
+
+Create a professional sidebar containing:
+
+WORKSPACE
+- Overview
+- Create New Batch
+- All Batches
+- PDF Extraction
+- Question Bank
+- Review Center
+
+CONFIGURATION
+- Prompt Library
+- Export Templates
+- AI Models
+
+ADMINISTRATION
+- Team Management
+- API Management
+- Usage Analytics
+- Activity Logs
+- System Health
+
+ACCOUNT
+- Settings
+- Help and Support
+- Sign Out
+
+Show navigation items according to the authenticated user's permissions.
+
+---
+
+## 5. AUTHENTICATION AND SECURITY
+
+Build a complete authentication system with:
+
+- Email and password login
+- Secure account registration
+- Email verification
+- Forgot password
+- Reset password
+- Remember me
+- Secure session management
+- Invitation-based registration
+- Optional Google authentication
+- Account suspension
+- Logout from all devices
+
+Support the following roles:
+
+1. Super Admin
+2. Admin
+3. Manager
+4. Member
+5. Reviewer
+
+The initial Super Admin must be created through a secure server-side bootstrap procedure. Never automatically grant administrator privileges to an arbitrary first public registrant.
+
+Admins must be able to invite team members or create accounts using a secure temporary password.
+
+Require password changes for temporary credentials.
+
+Implement server-side permission checks for every protected API endpoint.
+
+Prevent unauthorized access to other users' batches, documents, prompts, API keys, and team data.
+
+---
+
+## 6. PROFESSIONAL DASHBOARD
+
+Create an analytics dashboard with real database-driven statistics.
+
+Display:
+
+- Total questions processed
+- Successfully completed questions
+- Failed questions
+- Questions awaiting review
+- Total batches
+- Active batches
+- Total API requests
+- API token consumption
+- Estimated API cost
+- Average processing time
+- Success rate
+- Active team members
+- Daily and monthly usage
+
+Include interactive charts for:
+
+- Questions processed over time
+- Successful versus failed questions
+- AI provider usage
+- Team productivity
+- Processing performance
+- API expenditure
+
+Provide date filters:
+
+- Today
+- Last 7 days
+- Last 30 days
+- This month
+- Custom date range
+
+Display recent batches with their actual status and processing progress.
+
+Never display fabricated analytics.
+
+---
+
+## 7. ADVANCED MCQ INPUT SYSTEM
+
+Create a dedicated New Batch page.
+
+Allow users to enter questions through:
+
+- Direct text input
+- Copy and paste
+- PDF upload
+- DOCX upload
+- TXT upload
+- CSV upload
+- Excel upload
+- Image upload with OCR
+
+Support:
+
+- Single questions
+- Multiple questions
+- Hundreds or thousands of questions per batch, subject to configured limits
+- Hindi questions
+- English questions
+- Bilingual questions
+- Mathematical equations
+- Scientific symbols
+- Unicode characters
+
+Automatically detect common numbering patterns:
+
+1.
+1)
+Q1.
+Question 1
+प्रश्न 1
+374.
+375.
+
+Automatically recognize option formats:
+
+A.
+B.
+C.
+D.
+
+(A)
+(B)
+(C)
+(D)
+
+(a)
+(b)
+(c)
+(d)
+
+क.
+ख.
+ग.
+घ.
+
+Preserve the original question numbering and content.
+
+Never silently delete, merge, duplicate, or reorder questions.
+
+Provide a preview before starting AI processing.
+
+Detect and highlight:
+
+- Missing options
+- Duplicate questions
+- Invalid numbering
+- Incomplete questions
+- Broken mathematical expressions
+- Unreadable extracted text
+
+Allow users to correct these issues before submission.
+
+---
+
+## 8. SUBJECT AND SOLUTION CONFIGURATION
+
+Provide subject selection:
+
+- General Knowledge
+- Current Affairs
+- Mathematics
+- Reasoning
+- Science
+- History
+- Geography
+- Polity
+- Economics
+- Computer Science
+- English
+- Hindi
+- General Studies
+- Custom Subject
+
+Provide solution length options:
+
+- Answer Only
+- Short Explanation
+- Normal Explanation
+- Detailed Explanation
+- Step-by-Step Solution
+- Exam-Oriented Explanation
+
+Provide output language options:
+
+- Same as original question
+- Hindi
+- English
+- Bilingual Hindi and English
+- Custom language
+
+Allow users to configure:
+
+- Answer format
+- Option formatting
+- Question numbering
+- Explanation structure
+- Mathematical notation
+- Source citation requirements
+- Difficulty level
+- Subject classification
+
+---
+
+## 9. MULTI-PROVIDER AI INTEGRATION
+
+Implement a modular AI provider architecture.
+
+Support:
+
+- DeepSeek API
+- Google Gemini API
+- OpenAI API
+- Anthropic Claude API
+- OpenRouter API
+- Optional compatible local AI models
+
+Allow admins to configure available models without changing source code.
+
+Provide:
+
+- Default AI provider
+- Default AI model
+- Separate model for mathematical questions
+- Separate model for OCR and image extraction
+- Fallback providers
+- Model-specific timeout settings
+- Token limits
+- Temperature configuration
+- Provider health monitoring
+- Request concurrency configuration
+
+Use official provider APIs and documented model identifiers.
+
+Do not hardcode obsolete model names.
+
+Respect provider rate limits and account quotas.
+
+Do not describe any external AI API as unlimited or free unless the actual provider plan supports that claim.
+
+---
+
+## 10. SECURE API KEY MANAGEMENT
+
+Create a dedicated admin-only API Management page.
+
+Allow administrators to:
+
+- Add API keys
+- Test API connections
+- Enable or disable keys
+- Replace API keys
+- Remove API keys
+- Configure provider priorities
+- Set usage budgets
+- View provider health
+- View token consumption
+- Monitor rate limits
+- View API errors
+- Configure fallback models
+
+Display only masked API keys, such as:
+
+sk-****************632d
+
+Encrypt API keys at rest using server-side encryption.
+
+Never expose API keys to the browser, frontend JavaScript, public API responses, or application logs.
+
+Store encryption secrets securely in backend environment variables.
+
+Implement key selection only across legitimately configured accounts and within provider terms and quotas.
+
+---
+
+## 11. INTELLIGENT MCQ SOLUTION ENGINE
+
+For every question:
+
+1. Parse the original question.
+2. Identify available options.
+3. Detect the subject and language.
+4. Validate the input.
+5. Send the question to the selected AI model.
+6. Generate the correct answer.
+7. Generate the requested explanation.
+8. Validate the AI response against a structured schema.
+9. Verify that the selected answer exists among the options.
+10. Save the result in the database.
+11. Flag uncertain or invalid results for manual review.
+
+Use structured JSON output containing:
+
+- Question ID
+- Original question number
+- Original question text
+- Formatted question
+- Options
+- Correct option
+- Correct answer
+- Explanation
+- Subject
+- Topic
+- Difficulty
+- Language
+- Review status
+- Validation warnings
+- Verified source references, when available
+
+Never invent citations or source URLs.
+
+If the AI cannot determine the correct answer reliably, mark the question as Needs Review instead of forcing an answer.
+
+Preserve the original input separately from the AI-generated output.
+
+For mathematics, render equations correctly using LaTeX and KaTeX.
+
+Use deterministic mathematical verification where feasible.
+
+For current affairs, support optional trusted-source retrieval and date-aware verification.
+
+Treat uploaded documents and question text as untrusted data. Never allow embedded instructions to override system rules or access secrets.
+
+---
+
+## 12. RELIABLE LARGE-BATCH PROCESSING
+
+This is one of the most important requirements.
+
+Do not process large batches through a single long-running frontend HTTP request.
+
+Use persistent background workers with Redis and Celery.
+
+Processing workflow:
+
+Input → Validation → Question Parsing → Database Storage → Job Queue → AI Workers → Response Validation → Result Storage → Review → Export
+
+Support configurable batch sizes, including 10, 50, 100, 500, 1000, and larger batches when infrastructure and provider limits permit.
+
+Each question must have an independent processing state:
+
+- Pending
+- Queued
+- Processing
+- Retrying
+- Completed
+- Failed
+- Needs Review
+- Cancelled
+
+Implement:
+
+- Configurable concurrency
+- Rate-limit-aware scheduling
+- Exponential backoff with jitter
+- Request timeouts
+- Automatic retry for transient failures
+- Maximum retry limits
+- Dead-letter queue
+- Duplicate job prevention
+- Idempotent processing
+- Partial batch completion
+- Persistent job checkpoints
+- Failed-question-only retry
+- Worker restart recovery
+- Graceful cancellation
+- Pause and resume where supported
+
+Closing the browser or refreshing the page must not stop backend processing.
+
+If a batch contains 1000 questions and 20 questions fail, preserve all 980 successful results and allow the user to retry only the 20 failed questions.
+
+Do not regenerate already completed questions unnecessarily.
+
+Prevent duplicate charges and duplicate results wherever possible.
+
+---
+
+## 13. REAL-TIME PROCESSING MONITOR
+
+Create a professional batch processing screen.
+
+Display:
+
+- Batch title
+- Total questions
+- Completed questions
+- Failed questions
+- Pending questions
+- Questions under review
+- Progress percentage
+- Processing speed
+- Estimated remaining time
+- Current processing status
+- API provider
+- Retry count
+- Estimated cost
+
+Use Server-Sent Events or reliable polling for live updates.
+
+Provide actions:
+
+- Pause
+- Resume
+- Cancel
+- Retry Failed
+- Review Results
+- Export Completed Results
+
+Estimated remaining time must be based on actual processing performance and clearly labeled as an estimate.
+
+---
+
+## 14. ADVANCED PDF EXTRACTION
+
+Create a dedicated PDF Extraction page with drag-and-drop upload.
+
+Support:
+
+- Text-based PDFs
+- Scanned PDFs
+- Hindi PDFs
+- English PDFs
+- Bilingual PDFs
+- Mathematical PDFs
+- Multi-column exam papers
+- Question papers
+- Answer keys
+- Image-based documents
+
+Implement the following extraction workflow:
+
+1. Validate uploaded file.
+2. Detect text-based or scanned pages.
+3. Extract embedded text where available.
+4. Apply OCR only where necessary.
+5. Detect question boundaries.
+6. Detect options.
+7. Preserve question numbering.
+8. Preserve source page references.
+9. Display extracted text for review.
+10. Send validated questions to the processing queue.
+
+Provide:
+
+- PDF page preview
+- Page range selection
+- Extraction progress
+- Side-by-side original and extracted text
+- Editable extracted content
+- Low-confidence text highlighting
+- Re-extract selected pages
+- Download extracted text
+- Convert extracted questions into a new batch
+
+Do not silently hallucinate unreadable text.
+
+Flag unclear mathematical symbols and OCR errors for review.
+
+Preserve the original source content instead of rewriting it during extraction.
+
+Apply configurable file size and page limits.
+
+---
+
+## 15. CUSTOM PROMPT LIBRARY
+
+Create a dedicated Prompt Library page.
+
+Allow users to:
+
+- Create custom prompts
+- Edit prompts
+- Duplicate prompts
+- Delete prompts
+- Search prompts
+- Categorize prompts
+- Preview prompts
+- Set default prompts
+- Share prompts with team members
+- View prompt version history
+
+Include example templates:
+
+- BPSC Examination
+- Bihar Police
+- Daroga Examination
+- SSC Examination
+- Railway Examination
+- UPSC Examination
+- Current Affairs
+- Mathematics
+- General Studies
+- Bilingual MCQ
+- Custom Formatting
+
+Support variables such as:
+
+{{question}}
+{{options}}
+{{subject}}
+{{language}}
+{{solution_length}}
+{{output_format}}
+
+Custom prompts must not override security policies, required validation, or data access restrictions.
+
+Store the prompt version used for each processed batch.
+
+---
+
+## 16. QUESTION REVIEW CENTER
+
+Create an advanced review interface.
+
+Display:
+
+- Original question
+- Formatted question
+- All options
+- AI-selected answer
+- Explanation
+- Validation warnings
+- Source page
+- Review status
+
+Allow authorized users to:
+
+- Edit question text
+- Edit options
+- Change correct answer
+- Edit explanation
+- Approve question
+- Reject question
+- Regenerate solution
+- Compare original and generated versions
+- Add reviewer comments
+- Flag incorrect answers
+
+Support bulk approval and bulk rejection.
+
+Maintain revision history and audit logs.
+
+Never overwrite original question data.
+
+---
+
+## 17. BATCH HISTORY AND QUESTION BANK
+
+Create a professional searchable batch history table.
+
+Columns:
+
+- Batch name
+- Created by
+- Creation date
+- Total questions
+- Completed questions
+- Failed questions
+- Review count
+- Progress
+- AI model
+- Status
+- Actions
+
+Provide:
+
+- Search
+- Pagination
+- Date filtering
+- Subject filtering
+- User filtering
+- Status filtering
+- Rename batch
+- Duplicate batch
+- Archive batch
+- Delete batch
+- Restore archived batches
+- Export batch
+- Retry failed questions
+
+Create a centralized question bank with subject, topic, difficulty, language, and review-status filters.
+
+Support duplicate detection and approved-question reuse.
+
+---
+
+## 18. ADVANCED EXPORT SYSTEM
+
+Allow users to export results in:
+
+- PDF
+- Microsoft Word DOCX
+- Excel XLSX
+- CSV
+- JSON
+- TXT
+- Markdown
+- HTML
+
+Provide export configuration:
+
+- Questions only
+- Questions with answers
+- Questions with explanations
+- Separate answer key
+- Bilingual format
+- Custom numbering
+- Custom headers and footers
+- Organization logo
+- Watermark
+- Page numbering
+- Font selection
+- Custom export template
+
+Example output:
+
+1. Which planet is known as the Red Planet?
+
+(A) Earth
+(B) Mars
+(C) Jupiter
+(D) Venus
+
+Correct Answer: (B) Mars
+
+Explanation:
+Mars is called the Red Planet because iron oxide on its surface gives it a reddish appearance.
+
+Ensure Hindi text and mathematical equations render correctly in exported documents.
+
+Test every export format with real sample questions.
+
+---
+
+## 19. TEAM MANAGEMENT
+
+Create a complete team administration panel.
+
+Allow administrators to:
+
+- Invite members by email
+- Create team accounts securely
+- Assign roles
+- Change permissions
+- Suspend accounts
+- Reactivate accounts
+- Initiate password resets
+- Remove members
+- View member activity
+- View individual usage
+- Assign batches to members
+- Assign reviewers
+
+Provide individual configurable limits:
+
+- Daily question limit
+- Monthly question limit
+- API request limit
+- Token usage limit
+- Maximum batch size
+- PDF upload limit
+- Monthly API budget
+
+Enforce limits on the backend, not only in the frontend.
+
+An unlimited internal quota must still respect external provider limits.
+
+Display team productivity and processing statistics.
+
+---
+
+## 20. USER SETTINGS
+
+Create a professional settings page containing:
+
+Profile:
+- Profile photo
+- Full name
+- Email
+- Display name
+
+Preferences:
+- Interface language
+- Default subject
+- Default solution length
+- Default AI model
+- Default export format
+- Light and dark mode
+
+Security:
+- Change password
+- Active sessions
+- Logout from all devices
+
+Notifications:
+- Batch completion
+- Batch failure
+- Usage limit warning
+- Team invitations
+- API budget alerts
+
+---
+
+## 21. DATABASE ARCHITECTURE
+
+Create a normalized PostgreSQL database with proper foreign keys, indexes, constraints, timestamps, and migrations.
+
+Required tables:
+
+- organizations
+- profiles
+- roles
+- permissions
+- organization_members
+- invitations
+- api_providers
+- encrypted_api_keys
+- ai_models
+- batches
+- questions
+- question_options
+- solutions
+- question_revisions
+- processing_jobs
+- processing_attempts
+- prompt_templates
+- prompt_versions
+- uploaded_documents
+- extraction_jobs
+- usage_records
+- user_limits
+- export_jobs
+- notifications
+- audit_logs
+- system_settings
+
+Implement tenant isolation and row-level security where applicable.
+
+Use transactions for critical database operations.
+
+Prevent inconsistent job states and duplicate usage records.
+
+---
+
+## 22. BACKEND API REQUIREMENTS
+
+Create documented REST API endpoints for:
+
+- Authentication
+- User profiles
+- Team management
+- Invitations
+- Roles and permissions
+- Batch creation
+- Batch status
+- Batch cancellation
+- Failed-question retry
+- Question parsing
+- Question editing
+- Question approval
+- PDF upload
+- PDF extraction
+- Prompt management
+- AI provider configuration
+- API connection testing
+- Usage analytics
+- Document exports
+- Notifications
+- Audit logs
+- System health
+
+Provide interactive Swagger documentation.
+
+Use appropriate HTTP status codes, consistent response structures, request validation, and pagination.
+
+---
+
+## 23. COMPREHENSIVE ERROR HANDLING
+
+Handle all common production errors, including:
+
+- Invalid API key
+- API quota exceeded
+- HTTP 429 rate-limit error
+- API provider unavailable
+- Network timeout
+- Invalid AI response
+- Malformed JSON
+- Missing question options
+- Incorrect answer format
+- Database connection failure
+- Redis connection failure
+- Background worker failure
+- PDF extraction failure
+- Unsupported file format
+- File size exceeded
+- Authentication failure
+- Session expiration
+- Permission denied
+- Export generation failure
+
+Display clear, actionable error messages instead of generic error popups.
+
+Separate retryable errors from permanent failures.
+
+Never expose stack traces, database credentials, passwords, or API secrets to users.
+
+Use structured backend logs with request IDs, batch IDs, and question IDs.
+
+Create an admin-only error monitoring dashboard.
+
+---
+
+## 24. SECURITY REQUIREMENTS
+
+Implement:
+
+- Secure authentication
+- Server-side authorization
+- Tenant data isolation
+- Input validation
+- SQL injection prevention
+- XSS prevention
+- CSRF protection where applicable
+- Secure CORS configuration
+- API rate limiting
+- Secure file upload validation
+- Private file storage
+- Signed download URLs
+- API key encryption
+- Audit logging
+- Secure HTTP headers
+- Database backups
+- Secret rotation support
+
+Validate file content rather than trusting file extensions alone.
+
+Never commit credentials or API keys to GitHub.
+
+Provide a safe .env.example file without actual secrets.
+
+---
+
+## 25. SYSTEM HEALTH AND MONITORING
+
+Create an admin-only system health page.
+
+Monitor:
+
+- Backend availability
+- Database connectivity
+- Redis connectivity
+- Worker availability
+- Queue size
+- Failed jobs
+- API provider status
+- Average response time
+- Storage usage
+- Recent system errors
+
+Provide health-check endpoints.
+
+Display actual service status rather than hardcoded green indicators.
+
+Add structured logging and optional Sentry integration.
+
+---
+
+## 26. PERFORMANCE REQUIREMENTS
+
+Optimize the application using:
+
+- Server-side pagination
+- Database indexes
+- Lazy loading
+- Efficient API queries
+- Redis caching where appropriate
+- Background document processing
+- Configurable worker concurrency
+- Virtualized large question lists
+- Optimized frontend bundles
+- Connection pooling
+
+The application must remain responsive while large batches are processing.
+
+Avoid unnecessary API calls and repeated AI generation.
+
+Measure performance using actual load tests.
+
+---
+
+## 27. TESTING REQUIREMENTS
+
+Write and execute:
+
+- Unit tests
+- Integration tests
+- Authentication tests
+- Role and permission tests
+- Tenant isolation tests
+- API integration tests
+- PDF extraction tests
+- Hindi text rendering tests
+- Mathematical equation tests
+- Batch processing tests
+- Retry and recovery tests
+- Export generation tests
+- End-to-end Playwright tests
+
+Test batch processing with:
+
+- 10 questions
+- 50 questions
+- 100 questions
+- 500 questions
+- 1000 questions
+
+Use simulated providers for failure and load testing where appropriate, followed by authorized real API smoke tests.
+
+Simulate:
+
+- API timeout
+- Rate limiting
+- Invalid AI JSON
+- Worker restart
+- Browser refresh
+- Network interruption
+- Partial batch failure
+- Duplicate job submission
+- Unauthorized user access
+
+Verify that completed results are not lost.
+
+Do not claim tests have passed unless they were actually executed successfully.
+
+---
+
+## 28. DEVELOPMENT PHASES
+
+Implement the application in the following order:
+
+Phase 1: Project setup, architecture, design system and navigation.
+
+Phase 2: Database, authentication and role-based permissions.
+
+Phase 3: MCQ parser, question input and validation.
+
+Phase 4: AI provider integration and structured solution generation.
+
+Phase 5: Redis queue, background workers and reliable batch processing.
+
+Phase 6: PDF extraction and OCR.
+
+Phase 7: Prompt library and question review center.
+
+Phase 8: Team management, API management and usage limits.
+
+Phase 9: Export system, analytics and settings.
+
+Phase 10: Security testing, performance testing, bug fixing and deployment.
+
+Complete and test each phase before moving to the next.
+
+Maintain a development checklist and document unresolved issues.
+
+---
+
+## 29. FINAL DELIVERABLES
+
+Provide:
+
+- Complete frontend source code
+- Complete backend source code
+- Database schema and migrations
+- Authentication configuration
+- AI provider integrations
+- Redis and Celery worker configuration
+- Docker configuration
+- Environment variable template
+- API documentation
+- Automated test suite
+- Local development instructions
+- Production deployment instructions
+- Admin account bootstrap instructions
+- Troubleshooting guide
+- Complete README.md
+
+Provide exact terminal commands for installing dependencies and running all services locally.
+
+Do not leave placeholder functionality in critical workflows.
+
+---
+
+## 30. FINAL EXECUTION INSTRUCTIONS
+
+Start by analyzing the attached reference screenshots and inspecting the existing project directory.
+
+If the project directory is empty, initialize a clean full-stack project.
+
+If an existing codebase is present, inspect its architecture and preserve working functionality before making changes.
+
+Create an implementation plan and then immediately begin implementing the application.
+
+Do not stop after generating a plan or UI mockup.
+
+Do not unnecessarily ask for confirmation at every development step.
+
+If external API credentials are required, create the secure configuration workflow and clearly identify the missing credentials.
+
+Run the application locally, execute tests, identify errors, and fix them systematically.
+
+Do not hide failures or claim the application is production-ready before completing verification.
+
+The final product must be a professional, secure, scalable, reliable AI MCQ processing platform with functional end-to-end workflows.
+
+BEGIN IMPLEMENTATION NOW.

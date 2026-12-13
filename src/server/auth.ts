@@ -214,6 +214,103 @@ export function sanitizeProfile(row: typeof profiles.$inferSelect): Authenticate
   };
 }
 
+export async function resolveOrProvisionFirebaseProfile(decoded: {
+  uid: string;
+  email?: string;
+  phone_number?: string;
+  name?: string;
+  picture?: string;
+  email_verified?: boolean;
+}) {
+  const rawEmail = (decoded.email ?? '').toLowerCase().trim();
+  const rawPhone = (decoded.phone_number ?? '').trim();
+
+  if (!rawEmail && !rawPhone) {
+    return {
+      ok: false as const,
+      error: 'Authenticated account is missing an email address or phone number.',
+      status: 401 as const,
+    };
+  }
+
+  const phoneDigits = rawPhone.replace(/\D/g, '');
+  const resolvedEmail = rawEmail || `phone_${phoneDigits || decoded.uid}@phone.earthpuls.local`;
+  const formattedPhone =
+    phoneDigits.length === 12 && phoneDigits.startsWith('91')
+      ? `+91 ${phoneDigits.slice(2, 7)} ${phoneDigits.slice(7)}`
+      : rawPhone;
+
+  const org = await ensureDefaultOrganization();
+  const superAdminEmail = (process.env['SUPER_ADMIN_EMAIL'] || '').toLowerCase().trim();
+
+  // Check if user exists by uid or resolved email
+  let [existing] = await db.select().from(profiles).where(eq(profiles.uid, decoded.uid)).limit(1);
+  if (!existing) {
+    [existing] = await db.select().from(profiles).where(eq(profiles.email, resolvedEmail)).limit(1);
+  }
+
+  let activeUser = existing;
+  if (!activeUser) {
+    // Public sign-ins never automatically receive admin privileges unless SUPER_ADMIN_EMAIL matches
+    const role = superAdminEmail && rawEmail && rawEmail === superAdminEmail ? 'super_admin' : 'member';
+    const displayName =
+      decoded.name?.trim() ||
+      (formattedPhone ? formattedPhone : resolvedEmail.split('@')[0]);
+
+    const inserted = await db
+      .insert(profiles)
+      .values({
+        uid: decoded.uid,
+        email: resolvedEmail,
+        fullName: displayName,
+        displayName,
+        avatarUrl: decoded.picture ?? null,
+        role,
+        organizationId: org.id,
+        status: 'active',
+        emailVerified: Boolean(decoded.email_verified || rawPhone),
+      })
+      .onConflictDoUpdate({
+        target: profiles.email,
+        set: {
+          uid: decoded.uid,
+          avatarUrl: decoded.picture ?? null,
+          emailVerified: Boolean(decoded.email_verified || rawPhone),
+          updatedAt: new Date(),
+        },
+      })
+      .returning();
+    activeUser = inserted[0];
+    await ensureUserLimits(activeUser.id);
+  } else if (activeUser.uid !== decoded.uid) {
+    const updated = await db
+      .update(profiles)
+      .set({
+        uid: decoded.uid,
+        avatarUrl: decoded.picture ?? activeUser.avatarUrl,
+        updatedAt: new Date(),
+      })
+      .where(eq(profiles.id, activeUser.id))
+      .returning();
+    activeUser = updated[0];
+  }
+
+  if (activeUser.status === 'suspended') {
+    return {
+      ok: false as const,
+      error: 'Your account has been suspended by an administrator.',
+      status: 403 as const,
+    };
+  }
+
+  return {
+    ok: true as const,
+    user: activeUser,
+    organization: org,
+    method: rawPhone && !rawEmail ? ('phone_otp' as const) : ('google' as const),
+  };
+}
+
 export async function requireAuth(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
   const authHeader = req.headers.authorization;
   const queryToken = typeof req.query.token === 'string' ? req.query.token : undefined;
@@ -258,69 +355,16 @@ export async function requireAuth(req: AuthRequest, res: Response, next: NextFun
       return;
     }
 
-    // Path 2: Firebase Auth ID token (Google Sign-In)
+    // Path 2: Firebase Auth ID token (Google Sign-In or Indian Mobile +91 OTP)
     const decoded = await adminAuth.verifyIdToken(rawToken);
-    const email = (decoded.email ?? '').toLowerCase().trim();
-    if (!email) {
-      res.status(401).json({ error: 'Authenticated account is missing an email address.' });
+    const resolved = await resolveOrProvisionFirebaseProfile(decoded);
+    if (!resolved.ok) {
+      res.status(resolved.status).json({ error: resolved.error });
       return;
     }
 
-    const org = await ensureDefaultOrganization();
-    const superAdminEmail = (process.env['SUPER_ADMIN_EMAIL'] || '').toLowerCase().trim();
-
-    // Check if user exists by uid or email
-    let [existing] = await db.select().from(profiles).where(eq(profiles.uid, decoded.uid)).limit(1);
-    if (!existing) {
-      [existing] = await db.select().from(profiles).where(eq(profiles.email, email)).limit(1);
-    }
-
-    let activeUser = existing;
-    if (!activeUser) {
-      // Never auto-grant admin to arbitrary first public registrant unless SUPER_ADMIN_EMAIL matches
-      const role = superAdminEmail && email === superAdminEmail ? 'super_admin' : 'member';
-      const displayName = decoded.name || email.split('@')[0];
-      const inserted = await db
-        .insert(profiles)
-        .values({
-          uid: decoded.uid,
-          email,
-          fullName: displayName,
-          displayName,
-          avatarUrl: decoded.picture ?? null,
-          role,
-          organizationId: org.id,
-          status: 'active',
-          emailVerified: Boolean(decoded.email_verified),
-        })
-        .onConflictDoUpdate({
-          target: profiles.email,
-          set: {
-            uid: decoded.uid,
-            avatarUrl: decoded.picture ?? null,
-            emailVerified: Boolean(decoded.email_verified),
-            updatedAt: new Date(),
-          },
-        })
-        .returning();
-      activeUser = inserted[0];
-      await ensureUserLimits(activeUser.id);
-    } else if (activeUser.uid !== decoded.uid) {
-      const updated = await db
-        .update(profiles)
-        .set({ uid: decoded.uid, updatedAt: new Date() })
-        .where(eq(profiles.id, activeUser.id))
-        .returning();
-      activeUser = updated[0];
-    }
-
-    if (activeUser.status === 'suspended') {
-      res.status(403).json({ error: 'Your account has been suspended by an administrator.' });
-      return;
-    }
-
-    req.profile = sanitizeProfile(activeUser);
-    req.organization = org;
+    req.profile = sanitizeProfile(resolved.user);
+    req.organization = resolved.organization;
     next();
   } catch (error) {
     console.error('Auth verification error:', error);

@@ -12,6 +12,7 @@ import {
   hasValidSessionCookie,
   logAudit,
   requireAuth,
+  resolveOrProvisionFirebaseProfile,
   sanitizeProfile,
   setSessionCookie,
   signSessionToken,
@@ -269,6 +270,54 @@ authRouter.post('/bootstrap-google', async (req, res) => {
   } catch (error) {
     console.error('Google bootstrap error:', error);
     res.status(500).json({ error: 'Failed to initialize Super Admin with Google.' });
+  }
+});
+
+authRouter.post('/firebase-session', async (req, res) => {
+  try {
+    const authHeader = req.headers.authorization;
+    const idToken = authHeader?.startsWith('Bearer ') ? authHeader.slice('Bearer '.length).trim() : '';
+    if (!idToken) {
+      res.status(401).json({ error: 'Firebase authentication token is required.' });
+      return;
+    }
+
+    const decoded = await adminAuth.verifyIdToken(idToken);
+    const resolved = await resolveOrProvisionFirebaseProfile(decoded);
+    if (!resolved.ok) {
+      res.status(resolved.status).json({ error: resolved.error });
+      return;
+    }
+
+    const token = signSessionToken(
+      {
+        userId: resolved.user.id,
+        uid: resolved.user.uid,
+        orgId: resolved.user.organizationId,
+        sv: resolved.user.sessionVersion,
+      },
+      true,
+    );
+
+    await logAudit({
+      organizationId: resolved.user.organizationId,
+      userId: resolved.user.id,
+      action: 'user_login',
+      entityType: 'session',
+      entityId: resolved.user.id,
+      details: { method: resolved.method },
+      ipAddress: req.ip,
+    });
+
+    setSessionCookie(req, res, token, true);
+    res.json({
+      token,
+      profile: sanitizeProfile(resolved.user),
+      organization: resolved.organization,
+    });
+  } catch (error) {
+    console.error('Firebase session exchange error:', error);
+    res.status(401).json({ error: 'Unable to verify Firebase sign-in token. Please try signing in again.' });
   }
 });
 

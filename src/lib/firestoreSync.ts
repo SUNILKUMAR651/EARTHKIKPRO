@@ -50,7 +50,7 @@ function clampStr(val: string, maxLen: number, fallback: string): string {
 
 function getVerifiedUid(): string | null {
   const user = auth.currentUser;
-  if (!user || !user.emailVerified) return null;
+  if (!user || (!user.emailVerified && !user.phoneNumber)) return null;
   if (!/^[a-zA-Z0-9_-]{1,128}$/.test(user.uid)) return null;
   return user.uid;
 }

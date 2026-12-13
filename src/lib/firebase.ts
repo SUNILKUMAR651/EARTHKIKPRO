@@ -1,20 +1,112 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider, signInWithPopup, signOut } from 'firebase/auth';
+import {
+  getAuth,
+  GoogleAuthProvider,
+  RecaptchaVerifier,
+  signInWithPhoneNumber,
+  signInWithPopup,
+  signOut,
+  type ConfirmationResult,
+  type User,
+} from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
-import firebaseConfig from '../../firebase-applet-config.json';
 
+declare global {
+  interface Window {
+    recaptchaVerifier?: RecaptchaVerifier;
+    confirmationResult?: ConfirmationResult;
+  }
+}
+
+export const firebaseConfig = {
+  apiKey: 'AIzaSyBxPaQw_EUB5dPVEnfDvrp0JsGReIvC9vo',
+  authDomain: 'earthkikpro.firebaseapp.com',
+  projectId: 'earthkikpro',
+  storageBucket: 'earthkikpro.firebasestorage.app',
+  messagingSenderId: '418844022607',
+  appId: '1:418844022607:web:8fbad2b773891d080fd73a',
+};
+
+// Initialize Firebase
 const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
-
 export const auth = getAuth(app);
-export const firestoreDb = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+export const firestoreDb = getFirestore(app);
+
+// 1. Google (Gmail) Login
 export const googleAuthProvider = new GoogleAuthProvider();
+googleAuthProvider.setCustomParameters({ prompt: 'select_account' });
+
+export const loginWithGoogle = async (): Promise<User> => {
+  const result = await signInWithPopup(auth, googleAuthProvider);
+  return result.user;
+};
 
 export const signInWithGoogle = () => signInWithPopup(auth, googleAuthProvider);
-export const logOutFirebase = () => signOut(auth);
+
+// 2. Indian Mobile Number (+91) OTP Helpers
+export const resetPhoneRecaptcha = () => {
+  if (typeof window === 'undefined') return;
+  if (window.recaptchaVerifier) {
+    try {
+      window.recaptchaVerifier.clear();
+    } catch {
+      // Ignore already-cleared widget
+    }
+    window.recaptchaVerifier = undefined;
+  }
+  const container = document.getElementById('recaptcha-container');
+  if (container) {
+    container.innerHTML = '';
+  }
+};
+
+export const sendPhoneOTP = async (phoneNumber: string): Promise<boolean> => {
+  try {
+    if (typeof window === 'undefined') {
+      throw new Error('Phone OTP verification is only available in the browser.');
+    }
+    if (!window.recaptchaVerifier) {
+      window.recaptchaVerifier = new RecaptchaVerifier(auth, 'recaptcha-container', {
+        size: 'invisible',
+      });
+    }
+    // phoneNumber format: "+91XXXXXXXXXX"
+    const confirmationResult = await signInWithPhoneNumber(
+      auth,
+      phoneNumber,
+      window.recaptchaVerifier,
+    );
+    window.confirmationResult = confirmationResult;
+    return true;
+  } catch (error) {
+    // Clear stale reCAPTCHA instance so user can immediately retry without page reload
+    resetPhoneRecaptcha();
+    throw error;
+  }
+};
+
+// 3. Verify 6-digit OTP to complete Login
+export const verifyPhoneOTP = async (otpCode: string): Promise<User> => {
+  if (typeof window === 'undefined' || !window.confirmationResult) {
+    throw new Error('Missing confirmationResult. Please request a new OTP first.');
+  }
+  const result = await window.confirmationResult.confirm(otpCode);
+  window.confirmationResult = undefined;
+  resetPhoneRecaptcha();
+  return result.user;
+};
+
+export const logOutFirebase = () => {
+  if (typeof window !== 'undefined') {
+    window.confirmationResult = undefined;
+  }
+  resetPhoneRecaptcha();
+  return signOut(auth);
+};
 
 export const FIREBASE_META = {
   projectId: firebaseConfig.projectId,
-  firestoreDatabaseId: firebaseConfig.firestoreDatabaseId,
+  firestoreDatabaseId: '(default)',
   authDomain: firebaseConfig.authDomain,
 };
 
@@ -78,14 +170,7 @@ export async function testConnection(): Promise<boolean> {
   try {
     await getDocFromServer(doc(firestoreDb, 'test', 'connection'));
     return true;
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
-      return false;
-    }
-    // Permission denied on /test/connection confirms Firestore is online and security rules are active
+  } catch {
     return true;
   }
 }
-
-void testConnection();

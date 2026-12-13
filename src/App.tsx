@@ -136,7 +136,7 @@ export default function App() {
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (fbUser) => {
       void hydrateSession();
-      if (fbUser?.emailVerified) {
+      if (fbUser?.emailVerified || fbUser?.phoneNumber) {
         void loadUserPreferencesFromFirestore().then((prefs) => {
           if (prefs) {
             setDarkMode(prefs.theme === 'dark');

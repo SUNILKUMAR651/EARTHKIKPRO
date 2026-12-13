@@ -20,14 +20,27 @@ export async function getActiveBearerToken(): Promise<string | null> {
   return null;
 }
 
+const PUBLIC_AUTH_ROUTES = new Set([
+  '/api/auth/status',
+  '/api/auth/login',
+  '/api/auth/register',
+  '/api/auth/bootstrap',
+  '/api/auth/bootstrap-google',
+  '/api/auth/firebase-session',
+  '/api/auth/forgot-password',
+  '/api/auth/reset-password',
+]);
+
 export async function apiFetch<T = unknown>(
   url: string,
   init: RequestInit = {},
 ): Promise<T> {
-  const token = await getActiveBearerToken();
   const headers = new Headers(init.headers);
-  if (token) {
-    headers.set('Authorization', `Bearer ${token}`);
+  if (!headers.has('Authorization') && !PUBLIC_AUTH_ROUTES.has(url)) {
+    const token = await getActiveBearerToken();
+    if (token) {
+      headers.set('Authorization', `Bearer ${token}`);
+    }
   }
   if (typeof init.body === 'string' && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');

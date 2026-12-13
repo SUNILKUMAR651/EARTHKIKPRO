@@ -52,7 +52,7 @@ export function setSessionCookie(req: Request, res: Response, token: string, rem
     'HttpOnly',
     `Max-Age=${maxAge}`,
     secure ? 'SameSite=None' : 'SameSite=Lax',
-    ...(secure ? ['Secure'] : []),
+    ...(secure ? ['Secure', 'Partitioned'] : []),
   ];
   res.setHeader('Set-Cookie', parts.join('; '));
 }
@@ -65,7 +65,7 @@ export function clearSessionCookie(req: Request, res: Response) {
     'HttpOnly',
     'Max-Age=0',
     secure ? 'SameSite=None' : 'SameSite=Lax',
-    ...(secure ? ['Secure'] : []),
+    ...(secure ? ['Secure', 'Partitioned'] : []),
   ];
   res.setHeader('Set-Cookie', parts.join('; '));
 }

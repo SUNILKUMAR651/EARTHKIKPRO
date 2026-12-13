@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Bell, Menu, Moon, PlusCircle, Sun, X } from 'lucide-react';
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth, logOutFirebase } from './lib/firebase.ts';
@@ -100,13 +100,17 @@ export default function App() {
     }
   }, [darkMode]);
 
+  const authGenRef = useRef(0);
+
   const hydrateSession = useCallback(async () => {
+    const gen = ++authGenRef.current;
     try {
       const status = await apiFetch<{
         needsBootstrap: boolean;
         authenticated?: boolean;
         organization: { name: string; tagline: string; primaryColor: string };
       }>('/api/auth/status');
+      if (gen !== authGenRef.current) return;
       setNeedsBootstrap(status.needsBootstrap);
       if (status.organization) {
         setOrganization((prev) => ({ ...prev, ...status.organization }));
@@ -119,6 +123,7 @@ export default function App() {
             organization: Organization;
             unreadNotifications: number;
           }>('/api/auth/me');
+          if (gen !== authGenRef.current) return;
           setProfile(me.profile);
           if (me.organization) setOrganization(me.organization);
           setUnreadCount(me.unreadNotifications || 0);
@@ -156,6 +161,7 @@ export default function App() {
   }, []);
 
   const handleAuthenticated = async (authedProfile: UserProfile) => {
+    const gen = ++authGenRef.current;
     setProfile(authedProfile);
     setNeedsBootstrap(false);
     try {
@@ -164,6 +170,7 @@ export default function App() {
         organization: Organization;
         unreadNotifications: number;
       }>('/api/auth/me');
+      if (gen !== authGenRef.current) return;
       setProfile(me.profile);
       if (me.organization) setOrganization(me.organization);
       setUnreadCount(me.unreadNotifications || 0);
@@ -173,20 +180,21 @@ export default function App() {
   };
 
   const handleSignOut = async () => {
+    authGenRef.current += 1;
+    setSessionToken(null);
+    setProfile(null);
+    setActivePage('overview');
+    setActiveBatchId(null);
     try {
       await apiFetch('/api/auth/logout', { method: 'POST' });
     } catch {
       // Ignore network errors on logout
     }
-    setSessionToken(null);
     try {
       await logOutFirebase();
     } catch {
       // Ignore if signed in via password auth
     }
-    setProfile(null);
-    setActivePage('overview');
-    setActiveBatchId(null);
   };
 
   const navigate = (page: PageId, batchId?: number) => {

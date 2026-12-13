@@ -4,6 +4,8 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  Eye,
+  EyeOff,
   KeyRound,
   Layers,
   Loader2,
@@ -48,13 +50,14 @@ export const AuthGate: React.FC<AuthGateProps> = ({
   onAuthenticated,
 }) => {
   const [mode, setMode] = useState<AuthMode>(needsBootstrap ? 'bootstrap' : 'login');
-  const [loginTab, setLoginTab] = useState<LoginTab>('phone');
+  const [loginTab, setLoginTab] = useState<LoginTab>('email');
 
   // Email & password state
   const [fullName, setFullName] = useState('');
   const [organizationName, setOrganizationName] = useState(orgName || 'Earthpuls');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [inviteToken, setInviteToken] = useState('');
   const [resetToken, setResetToken] = useState('');
   const [rememberMe, setRememberMe] = useState(true);
@@ -230,7 +233,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
       } else if (mode === 'login') {
         const res = await apiFetch<{ token: string; profile: UserProfile }>('/api/auth/login', {
           method: 'POST',
-          body: JSON.stringify({ email, password, rememberMe }),
+          body: JSON.stringify({ email: email.trim().toLowerCase(), password, rememberMe }),
         });
         setSessionToken(res.token);
         onAuthenticated(res.profile);
@@ -472,28 +475,10 @@ export const AuthGate: React.FC<AuthGateProps> = ({
               <button
                 type="button"
                 role="tab"
-                aria-selected={loginTab === 'phone'}
-                onClick={() => {
-                  setLoginTab('phone');
-                  setError(null);
-                  setInfo(null);
-                }}
-                className={`py-2 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
-                  loginTab === 'phone'
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                <Phone className="w-3.5 h-3.5 text-[#0D9488]" />
-                <span>Mobile OTP (+91)</span>
-              </button>
-              <button
-                type="button"
-                role="tab"
                 aria-selected={loginTab === 'email'}
                 onClick={() => {
                   setLoginTab('email');
-                  setError(null);
+                  clearError();
                   setInfo(null);
                 }}
                 className={`py-2 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
@@ -504,6 +489,24 @@ export const AuthGate: React.FC<AuthGateProps> = ({
               >
                 <Mail className="w-3.5 h-3.5 text-[#0D9488]" />
                 <span>Email &amp; Password</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={loginTab === 'phone'}
+                onClick={() => {
+                  setLoginTab('phone');
+                  clearError();
+                  setInfo(null);
+                }}
+                className={`py-2 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                  loginTab === 'phone'
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <Phone className="w-3.5 h-3.5 text-[#0D9488]" />
+                <span>Mobile OTP (+91)</span>
               </button>
             </div>
           )}
@@ -750,14 +753,22 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                     <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                     <input
                       id="auth-password"
-                      type="password"
+                      type={showPassword ? 'text' : 'password'}
                       required
                       minLength={mode === 'login' ? 1 : 8}
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder={mode === 'login' ? 'Enter password' : 'Minimum 8 characters'}
-                      className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 text-sm focus:outline-none focus:ring-2 focus:ring-teal-600"
+                      className="w-full pl-10 pr-10 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 text-sm focus:outline-none focus:ring-2 focus:ring-teal-600"
                     />
+                    <button
+                      type="button"
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                    >
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
                   </div>
                 </div>
               )}

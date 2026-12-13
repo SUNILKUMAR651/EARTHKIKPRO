@@ -12,7 +12,7 @@ import {
   Square,
   Zap,
 } from 'lucide-react';
-import { apiDownload, apiFetch, getActiveBearerToken } from '../lib/api.ts';
+import { apiDownload, apiFetch, buildApiUrl, getActiveBearerToken } from '../lib/api.ts';
 import { recordExportToFirestore, syncBatchSummaryToFirestore } from '../lib/firestoreSync.ts';
 import { estimateBatchThroughput } from '../utils/mcqParser.ts';
 import { MathText } from './MathText.tsx';
@@ -73,9 +73,11 @@ export const BatchMonitorPage: React.FC<BatchMonitorPageProps> = ({
       const token = await getActiveBearerToken();
       if (cancelled) return;
       try {
-        const streamUrl = token
-          ? `/api/batches/${batchId}/stream?token=${encodeURIComponent(token)}`
-          : `/api/batches/${batchId}/stream`;
+        const streamUrl = buildApiUrl(
+          token
+            ? `/api/batches/${batchId}/stream?token=${encodeURIComponent(token)}`
+            : `/api/batches/${batchId}/stream`,
+        );
         eventSource = new EventSource(streamUrl, { withCredentials: true });
         eventSource.onmessage = () => {
           void loadBatch();

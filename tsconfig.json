@@ -4,7 +4,7 @@
     "experimentalDecorators": true,
     "useDefineForClassFields": false,
     "module": "ESNext",
-    "types": ["vite/client"],
+    "types": ["vite/client", "node"],
     "lib": [
       "ES2022",
       "DOM",
@@ -19,11 +19,19 @@
     "jsx": "react-jsx",
     "paths": {
       "@/*": [
-        "./*"
+        "./frontend/src/*"
       ]
     },
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  "exclude": ["dist"]
+  "include": [
+    "server.ts",
+    "vite.config.ts",
+    "frontend/src",
+    "backend/server.ts",
+    "backend/src",
+    "firestore.rules.test.ts"
+  ],
+  "exclude": ["dist", "frontend/dist", "backend/dist", "node_modules"]
 }

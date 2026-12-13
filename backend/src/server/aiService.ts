@@ -103,7 +103,13 @@ function classifyProviderError(err: unknown): AIProviderError {
   if (lower.includes('429') || lower.includes('resource_exhausted') || lower.includes('rate limit')) {
     return new AIProviderError('rate_limited', 'AI provider rate limit exceeded (HTTP 429). Will retry with backoff.', true);
   }
-  if (lower.includes('timeout') || lower.includes('aborted') || lower.includes('etimedout')) {
+  const errName = err instanceof Error ? err.name : '';
+  if (
+    errName === 'AbortError' ||
+    lower.includes('timeout') ||
+    lower.includes('abort') ||
+    lower.includes('etimedout')
+  ) {
     return new AIProviderError('timeout', 'AI provider request timed out.', true);
   }
   if (lower.includes('503') || lower.includes('502') || lower.includes('500') || lower.includes('unavailable')) {

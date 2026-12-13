@@ -1,8 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Document, HeadingLevel, Packer, Paragraph, TextRun } from 'docx';
 import ExcelJS from 'exceljs';
 import PDFDocument from 'pdfkit';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
 const DEVA_REGEX = /[\u0900-\u097F]/;
 
@@ -14,8 +18,9 @@ function loadPdfFonts(): { deva: Buffer | null; latin: Buffer | null } {
     return { deva: cachedDevaFont, latin: cachedLatinFont };
   }
   const candidates = [
+    path.resolve(__dirname, '../assets/fonts'),
+    path.resolve(process.cwd(), 'backend/src/assets/fonts'),
     path.resolve(process.cwd(), 'src/assets/fonts'),
-    path.resolve(process.cwd(), 'dist/src/assets/fonts'),
   ];
   for (const dir of candidates) {
     const devaPath = path.join(dir, 'NotoSansDevanagari.ttf');

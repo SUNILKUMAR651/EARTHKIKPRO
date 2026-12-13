@@ -11,11 +11,24 @@ export function getSessionToken(): string | null {
   return memorySessionToken;
 }
 
+export function isAbortError(err: unknown): boolean {
+  if (!err) return false;
+  if (typeof err === 'object' && 'name' in err && (err as { name?: unknown }).name === 'AbortError') {
+    return true;
+  }
+  const msg = err instanceof Error ? err.message : String(err);
+  return msg.toLowerCase().includes('aborterror') || msg.toLowerCase().includes('operation was aborted');
+}
+
 export async function getActiveBearerToken(): Promise<string | null> {
   if (memorySessionToken) return memorySessionToken;
-  await auth.authStateReady();
-  if (auth.currentUser) {
-    return auth.currentUser.getIdToken();
+  try {
+    await auth.authStateReady();
+    if (auth.currentUser) {
+      return await auth.currentUser.getIdToken();
+    }
+  } catch {
+    // Ignore transient Firebase IndexedDB/iframe AbortError and fall back to HttpOnly session cookie
   }
   return null;
 }
@@ -30,6 +43,17 @@ const PUBLIC_AUTH_ROUTES = new Set([
   '/api/auth/forgot-password',
   '/api/auth/reset-password',
 ]);
+
+// Optional external backend origin when frontend is deployed separately (e.g. Vercel -> Render).
+// Leave VITE_API_BASE_URL unset for same-origin monorepo / Vite proxy deployments.
+export const API_BASE_URL = (
+  (import.meta.env?.VITE_API_BASE_URL as string | undefined) || ''
+).replace(/\/+$/, '');
+
+export function buildApiUrl(path: string): string {
+  if (!API_BASE_URL || !path.startsWith('/')) return path;
+  return `${API_BASE_URL}${path}`;
+}
 
 export async function apiFetch<T = unknown>(
   url: string,
@@ -46,11 +70,14 @@ export async function apiFetch<T = unknown>(
     headers.set('Content-Type', 'application/json');
   }
 
-  const res = await fetch(url, { ...init, headers, credentials: 'include' });
+  const res = await fetch(buildApiUrl(url), { ...init, headers, credentials: 'include' });
   const contentType = res.headers.get('content-type') || '';
 
   if (!res.ok) {
-    let errMsg = `Request failed (${res.status})`;
+    let errMsg =
+      res.status === 404
+        ? 'API server is unavailable on this URL (404). Please reload the app preview and try again.'
+        : `Request failed (${res.status})`;
     if (contentType.includes('application/json')) {
       const body = (await res.json().catch(() => ({}))) as { error?: string };
       if (body.error) errMsg = body.error;
@@ -73,7 +100,7 @@ export async function apiDownload(
   const headers = new Headers({ 'Content-Type': 'application/json' });
   if (token) headers.set('Authorization', `Bearer ${token}`);
 
-  const res = await fetch(url, {
+  const res = await fetch(buildApiUrl(url), {
     method: 'POST',
     headers,
     credentials: 'include',

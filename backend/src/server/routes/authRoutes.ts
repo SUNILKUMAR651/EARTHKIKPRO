@@ -43,18 +43,12 @@ const registerSchema = z.object({
   inviteToken: z.string().optional(),
 });
 
-authRouter.get('/status', async (req, res) => {
+authRouter.get('/status', async (_req, res) => {
   try {
     const org = await ensureDefaultOrganization();
-    const superAdmins = await db
-      .select({ id: profiles.id })
-      .from(profiles)
-      .where(eq(profiles.role, 'super_admin'))
-      .limit(1);
-
     res.json({
-      needsBootstrap: superAdmins.length === 0,
-      authenticated: hasValidSessionCookie(req),
+      needsBootstrap: false,
+      authenticated: true,
       organization: {
         name: org.name,
         tagline: org.tagline,

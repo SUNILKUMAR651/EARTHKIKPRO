@@ -16,7 +16,6 @@ import {
   Layers,
   LayoutDashboard,
   ListChecks,
-  LogOut,
   PlusCircle,
   ScrollText,
   Settings,
@@ -192,9 +191,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </nav>
 
       {/* Account Footer */}
-      <div className="p-2.5 border-t border-slate-200 dark:border-slate-800 shrink-0">
-        {!collapsed && (
-          <div className="px-2.5 py-1.5 mb-0.5">
+      {!collapsed && (
+        <div className="p-2.5 border-t border-slate-200 dark:border-slate-800 shrink-0">
+          <div className="px-2.5 py-1.5">
             <div className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
               {profile.displayName}
             </div>
@@ -202,17 +201,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
               {ROLE_LABELS[profile.role as UserRole] || profile.role} · {profile.email}
             </div>
           </div>
-        )}
-        <button
-          type="button"
-          onClick={onSignOut}
-          title={collapsed ? 'Sign Out' : undefined}
-          className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-sm font-medium text-slate-600 dark:text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors cursor-pointer"
-        >
-          <LogOut className="w-4 h-4 shrink-0" />
-          {!collapsed && <span>Sign Out</span>}
-        </button>
-      </div>
+        </div>
+      )}
     </div>
   );
 

@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
 import katex from 'katex';
+import { normalizeBareLatexOutsideDelimiters } from '../utils/mathSanitizer.ts';
 
 interface MathTextProps {
   text: string | null | undefined;
@@ -36,7 +37,10 @@ function splitMathSegments(input: string): Segment[] {
 }
 
 export const MathText: React.FC<MathTextProps> = ({ text, className = '' }) => {
-  const segments = useMemo(() => splitMathSegments(text || ''), [text]);
+  const segments = useMemo(
+    () => splitMathSegments(normalizeBareLatexOutsideDelimiters(text || '')),
+    [text],
+  );
 
   if (!text) return null;
 

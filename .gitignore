@@ -7,6 +7,9 @@ frontend/dist/
 backend/dist/
 coverage/
 .playwright-cli/
+.venv/
+__pycache__/
+*.pyc
 .DS_Store
 *.log
 .env

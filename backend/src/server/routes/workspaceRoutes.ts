@@ -406,6 +406,21 @@ workspaceRouter.post(
       const solutionLength = String(req.body?.solutionLength || 'Normal Explanation').trim().slice(0, 60);
       const customInstructions = String(req.body?.customInstructions || '').trim().slice(0, 500);
       const saveToWorkspace = String(req.body?.saveToWorkspace ?? 'true') !== 'false';
+      const includeDiagrams = String(req.body?.includeDiagrams ?? 'true') !== 'false';
+      const rawProvider = String(req.body?.aiProvider || 'auto').trim().toLowerCase();
+      const aiProvider = rawProvider === 'groq' || rawProvider === 'gemini' ? rawProvider : 'auto';
+      const validVisualModes = [
+        'auto',
+        'python_fast_svg',
+        'ai_image',
+        'scientific_svg',
+        'math_plot',
+        'flowchart_mermaid',
+      ] as const;
+      const rawVisualMode = String(req.body?.visualMode || 'auto').trim();
+      const visualMode = (validVisualModes as readonly string[]).includes(rawVisualMode)
+        ? (rawVisualMode as (typeof validVisualModes)[number])
+        : 'auto';
       const requestedTitle = String(req.body?.title || '').trim().slice(0, 140);
 
       if (files.length === 0 && topicNotes.length < 10) {
@@ -488,6 +503,9 @@ workspaceRouter.post(
         difficulty,
         solutionLength,
         customInstructions,
+        includeDiagrams,
+        aiProvider,
+        visualMode,
       });
 
       const defaultTitle =
@@ -514,7 +532,7 @@ workspaceRouter.post(
             mathNotation: 'latex',
             difficultyTarget: difficulty,
             sourceCitationRequired: false,
-            aiProvider: 'gemini',
+            aiProvider: generated.providerUsed || 'gemini',
             aiModel: generated.modelUsed,
             status: 'completed',
             totalQuestions: generated.questions.length,
@@ -565,7 +583,7 @@ workspaceRouter.post(
             organizationId: profile.organizationId,
             userId: profile.id,
             batchId: batch.id,
-            providerSlug: 'gemini',
+            providerSlug: generated.providerUsed || 'gemini',
             modelId: generated.modelUsed,
             requestCount: 1,
             promptTokens: generated.promptTokens,

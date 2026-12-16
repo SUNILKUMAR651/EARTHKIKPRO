@@ -289,8 +289,12 @@ export const ExportTemplatesPage: React.FC<ExportTemplatesPageProps> = ({ orgNam
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 pt-2 text-xs text-slate-700 dark:text-slate-300">
             {[
               { label: 'Include Answers', checked: includeAnswers, onChange: setIncludeAnswers },
-              { label: 'Include Explanations', checked: includeExplanations, onChange: setIncludeExplanations },
-              { label: 'Separate Answer Key', checked: separateAnswerKey, onChange: setSeparateAnswerKey },
+              { label: 'Include Point-wise Discussion', checked: includeExplanations, onChange: setIncludeExplanations },
+              {
+                label: 'Separate Answer Key + Discussion (Exam Book)',
+                checked: separateAnswerKey,
+                onChange: setSeparateAnswerKey,
+              },
               { label: 'Approved Questions Only', checked: onlyApproved, onChange: setOnlyApproved },
               { label: 'Show Page Numbers', checked: showPageNumbers, onChange: setShowPageNumbers },
             ].map((opt) => (

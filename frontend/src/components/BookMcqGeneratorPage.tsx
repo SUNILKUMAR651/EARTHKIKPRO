@@ -14,9 +14,17 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { apiDownload, apiFetch } from '../lib/api.ts';
+import { apiDownload, apiFetch, generateStandaloneDiagram } from '../lib/api.ts';
 import { recordExportToFirestore, syncBatchSummaryToFirestore } from '../lib/firestoreSync.ts';
+import {
+  extractDiagramsFromExplanation,
+  upsertDiagramInExplanation,
+  VISUAL_MODE_OPTIONS,
+  type SolutionVisualMode,
+} from '../utils/diagramHelper.ts';
+import { ExplanationView } from './ExplanationView.tsx';
 import { MathText } from './MathText.tsx';
+import { QuestionStemView } from './QuestionStemView.tsx';
 import type { BatchRecord, ExportTemplateRecord } from '../types/app.ts';
 import type { GeneratedMCQItem } from '../utils/mcqGeneratorHelper.ts';
 
@@ -67,9 +75,11 @@ const DIFFICULTY_MODES = [
 ];
 
 const SOLUTION_LENGTHS = [
+  'Numbered Exam Points (1, 2, 3...)',
+  'Point-wise Exam Discussion',
   'Normal Explanation',
-  'Short Explanation',
   'Detailed Explanation',
+  'Short Explanation',
   'Answer Only',
 ];
 
@@ -115,9 +125,13 @@ export const BookMcqGeneratorPage: React.FC<BookMcqGeneratorPageProps> = ({
   const [examStyle, setExamStyle] = useState(EXAM_STYLES[0]);
   const [outputLanguage, setOutputLanguage] = useState('Same as Source');
   const [difficulty, setDifficulty] = useState(DIFFICULTY_MODES[0]);
-  const [solutionLength, setSolutionLength] = useState('Normal Explanation');
+  const [solutionLength, setSolutionLength] = useState('Numbered Exam Points (1, 2, 3...)');
   const [customInstructions, setCustomInstructions] = useState('');
   const [saveToWorkspace, setSaveToWorkspace] = useState(true);
+  const [includeDiagrams, setIncludeDiagrams] = useState(true);
+  const [aiProvider, setAiProvider] = useState<'auto' | 'groq' | 'gemini'>('auto');
+  const [visualMode, setVisualMode] = useState<SolutionVisualMode>('auto');
+  const [cardVisualMode, setCardVisualMode] = useState<SolutionVisualMode>('auto');
 
   // Generation result state
   const [generating, setGenerating] = useState(false);
@@ -126,6 +140,7 @@ export const BookMcqGeneratorPage: React.FC<BookMcqGeneratorPageProps> = ({
   const [savedBatch, setSavedBatch] = useState<BatchRecord | null>(null);
   const [stats, setStats] = useState<GenerateResponse['stats'] | null>(null);
   const [editingIdx, setEditingIdx] = useState<number | null>(null);
+  const [diagramBusyIdx, setDiagramBusyIdx] = useState<number | null>(null);
 
   // Export & formatting state
   const [docTitle, setDocTitle] = useState(`${orgName} Generated MCQ Set`);
@@ -134,7 +149,7 @@ export const BookMcqGeneratorPage: React.FC<BookMcqGeneratorPageProps> = ({
   const [watermarkText, setWatermarkText] = useState(orgName);
   const [includeAnswers, setIncludeAnswers] = useState(true);
   const [includeExplanations, setIncludeExplanations] = useState(true);
-  const [separateAnswerKey, setSeparateAnswerKey] = useState(false);
+  const [separateAnswerKey, setSeparateAnswerKey] = useState(true);
   const [showPageNumbers, setShowPageNumbers] = useState(true);
   const [extraFormat, setExtraFormat] = useState<ExportTemplateRecord['format']>('csv');
   const [exportingFormat, setExportingFormat] = useState<string | null>(null);
@@ -193,6 +208,9 @@ export const BookMcqGeneratorPage: React.FC<BookMcqGeneratorPageProps> = ({
       formData.append('solutionLength', solutionLength);
       formData.append('customInstructions', customInstructions.trim());
       formData.append('saveToWorkspace', String(saveToWorkspace));
+      formData.append('includeDiagrams', String(includeDiagrams));
+      formData.append('aiProvider', aiProvider);
+      formData.append('visualMode', visualMode);
 
       const res = await apiFetch<GenerateResponse>('/api/generator/mcqs', {
         method: 'POST',
@@ -257,6 +275,46 @@ export const BookMcqGeneratorPage: React.FC<BookMcqGeneratorPageProps> = ({
         .map((q, i) => ({ ...q, number: String(i + 1) })),
     );
     if (editingIdx === idx) setEditingIdx(null);
+  };
+
+  const handleGenerateCardDiagram = async (idx: number, modeOverride?: SolutionVisualMode) => {
+    const q = questions[idx];
+    if (!q) return;
+    setDiagramBusyIdx(idx);
+    try {
+      const cleanExplanation = extractDiagramsFromExplanation(q.explanation || '').textOnly.slice(0, 5500);
+      const res = await generateStandaloneDiagram({
+        questionText: q.questionText,
+        correctAnswerText: q.correctAnswerText,
+        explanation: cleanExplanation,
+        subject: q.subject || subject,
+        topic: q.topic,
+        language: q.language || outputLanguage,
+        visualMode: modeOverride ?? cardVisualMode,
+      });
+      updateQuestion(idx, {
+        explanation: upsertDiagramInExplanation(q.explanation || '', res.diagram),
+      });
+      onNotify(
+        res.fallbackNotice
+          ? `Q${idx + 1}: ${res.diagram.caption} — ${res.fallbackNotice}`
+          : `${res.diagram.source || 'Visual'} added to Q${idx + 1}: ${res.diagram.caption}`,
+        'success',
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to generate diagram.', 'error');
+    } finally {
+      setDiagramBusyIdx(null);
+    }
+  };
+
+  const handleRemoveCardDiagram = (idx: number) => {
+    const q = questions[idx];
+    if (!q) return;
+    updateQuestion(idx, {
+      explanation: upsertDiagramInExplanation(q.explanation || '', null),
+    });
+    onNotify(`Removed diagram from Q${idx + 1}.`, 'success');
   };
 
   const handleDownload = async (format: ExportTemplateRecord['format']) => {
@@ -634,15 +692,68 @@ export const BookMcqGeneratorPage: React.FC<BookMcqGeneratorPageProps> = ({
               />
             </div>
 
-            <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={saveToWorkspace}
-                onChange={(e) => setSaveToWorkspace(e.target.checked)}
-                className="rounded border-slate-300 text-teal-600 focus:ring-teal-600"
-              />
-              <span>Also save generated set to Question Bank & All Batches</span>
-            </label>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label
+                  htmlFor="gen-ai-engine"
+                  className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                >
+                  AI Engine (MCQ & Solution)
+                </label>
+                <select
+                  id="gen-ai-engine"
+                  value={aiProvider}
+                  onChange={(e) => setAiProvider(e.target.value as 'auto' | 'groq' | 'gemini')}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-slate-100"
+                >
+                  <option value="auto">Auto (Groq Free / Gemini)</option>
+                  <option value="groq">Groq API (Llama 3.3 70B · Free)</option>
+                  <option value="gemini">Google Gemini</option>
+                </select>
+              </div>
+              <div>
+                <label
+                  htmlFor="gen-visual-mode"
+                  className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                >
+                  Solution Picture / Diagram Style
+                </label>
+                <select
+                  id="gen-visual-mode"
+                  value={visualMode}
+                  onChange={(e) => setVisualMode(e.target.value as SolutionVisualMode)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-slate-100"
+                >
+                  {VISUAL_MODE_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={includeDiagrams}
+                  onChange={(e) => setIncludeDiagrams(e.target.checked)}
+                  className="rounded border-slate-300 text-teal-600 focus:ring-teal-600"
+                />
+                <span>Auto-generate diagrams / pictures in solutions when helpful</span>
+              </label>
+
+              <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={saveToWorkspace}
+                  onChange={(e) => setSaveToWorkspace(e.target.checked)}
+                  className="rounded border-slate-300 text-teal-600 focus:ring-teal-600"
+                />
+                <span>Also save generated set to Question Bank & All Batches</span>
+              </label>
+            </div>
 
             <button
               type="button"
@@ -756,8 +867,12 @@ export const BookMcqGeneratorPage: React.FC<BookMcqGeneratorPageProps> = ({
             <div className="flex flex-wrap gap-x-5 gap-y-2 text-xs text-slate-700 dark:text-slate-300">
               {[
                 { label: 'Include Answers', checked: includeAnswers, onChange: setIncludeAnswers },
-                { label: 'Include Explanations', checked: includeExplanations, onChange: setIncludeExplanations },
-                { label: 'Separate Answer Key', checked: separateAnswerKey, onChange: setSeparateAnswerKey },
+                { label: 'Include Point-wise Discussion', checked: includeExplanations, onChange: setIncludeExplanations },
+                {
+                  label: 'Separate Answer Key + Discussion (Exam Book)',
+                  checked: separateAnswerKey,
+                  onChange: setSeparateAnswerKey,
+                },
                 { label: 'Page Numbers', checked: showPageNumbers, onChange: setShowPageNumbers },
               ].map((opt) => (
                 <label key={opt.label} className="inline-flex items-center gap-1.5 cursor-pointer">
@@ -777,21 +892,21 @@ export const BookMcqGeneratorPage: React.FC<BookMcqGeneratorPageProps> = ({
               <button
                 type="button"
                 disabled={questions.length === 0 || exportingFormat !== null}
-                onClick={() => void handleDownload('pdf')}
+                onClick={() => void handleDownload('docx')}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#0D9488] hover:bg-teal-700 disabled:opacity-40 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
               >
                 <Download className="w-3.5 h-3.5" />
-                <span>{exportingFormat === 'pdf' ? 'Building PDF...' : 'Download PDF'}</span>
+                <span>{exportingFormat === 'docx' ? 'Building Word...' : 'Download Word (.docx)'}</span>
               </button>
 
               <button
                 type="button"
                 disabled={questions.length === 0 || exportingFormat !== null}
-                onClick={() => void handleDownload('docx')}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40 text-slate-700 dark:text-slate-200 text-xs font-semibold cursor-pointer whitespace-nowrap"
+                onClick={() => void handleDownload('pdf')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 dark:bg-slate-100 dark:hover:bg-white dark:text-slate-900 disabled:opacity-40 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
               >
                 <Download className="w-3.5 h-3.5" />
-                <span>{exportingFormat === 'docx' ? 'Building...' : 'Word (.docx)'}</span>
+                <span>{exportingFormat === 'pdf' ? 'Building PDF...' : 'Download PDF'}</span>
               </button>
 
               <button
@@ -923,7 +1038,7 @@ export const BookMcqGeneratorPage: React.FC<BookMcqGeneratorPageProps> = ({
                           />
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                             {q.options.map((opt, oi) => (
-                              <div key={opt.key} className="flex items-center gap-2">
+                              <div key={`${opt.key}-${oi}`} className="flex items-center gap-2">
                                 <span className="font-mono text-xs font-semibold text-slate-500 w-6">
                                   ({opt.key})
                                 </span>
@@ -945,33 +1060,39 @@ export const BookMcqGeneratorPage: React.FC<BookMcqGeneratorPageProps> = ({
                               onChange={(e) => updateQuestion(idx, { correctOption: e.target.value })}
                               className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-mono text-slate-900 dark:text-slate-100"
                             >
-                              {q.options.map((o) => (
-                                <option key={o.key} value={o.key}>
+                              {q.options.map((o, oi) => (
+                                <option key={`${o.key}-${oi}`} value={o.key}>
                                   ({o.key})
                                 </option>
                               ))}
                             </select>
                           </div>
                           <textarea
-                            rows={2}
-                            value={q.explanation}
-                            onChange={(e) => updateQuestion(idx, { explanation: e.target.value })}
-                            placeholder="Explanation..."
-                            className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-slate-100"
+                            rows={5}
+                            value={extractDiagramsFromExplanation(q.explanation || '').textOnly}
+                            onChange={(e) => {
+                              const existingDiag =
+                                extractDiagramsFromExplanation(q.explanation || '').diagrams[0] ?? null;
+                              updateQuestion(idx, {
+                                explanation: upsertDiagramInExplanation(e.target.value, existingDiag),
+                              });
+                            }}
+                            placeholder="Numbered solution points (1 ..., 2 ..., 3 ...) or bullet points..."
+                            className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-slate-100 leading-relaxed"
                           />
                         </div>
                       ) : (
                         <>
                           <div className="text-sm font-medium text-slate-900 dark:text-slate-100 leading-relaxed">
-                            <MathText text={q.questionText} />
+                            <QuestionStemView text={q.questionText} />
                           </div>
 
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                            {q.options.map((opt) => {
+                            {q.options.map((opt, oi) => {
                               const isCorrect = opt.key === q.correctOption;
                               return (
                                 <div
-                                  key={opt.key}
+                                  key={`${opt.key}-${oi}`}
                                   className={`px-3 py-2 rounded-lg border text-xs ${
                                     isCorrect && includeAnswers
                                       ? 'border-teal-500/60 bg-teal-50/70 dark:bg-teal-950/40 text-teal-900 dark:text-teal-200 font-medium'
@@ -985,18 +1106,71 @@ export const BookMcqGeneratorPage: React.FC<BookMcqGeneratorPageProps> = ({
                             })}
                           </div>
 
-                          {includeAnswers && (
-                            <div className="text-xs font-semibold text-teal-700 dark:text-teal-400">
-                              Correct Answer: ({q.correctOption}) <MathText text={q.correctAnswerText} />
+                          {includeAnswers && q.correctOption && (
+                            <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                              Answer: {q.correctOption}
                             </div>
                           )}
 
                           {includeExplanations && q.explanation && (
-                            <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
-                              <span className="font-semibold text-slate-900 dark:text-slate-100 mr-1">
-                                Explanation:
-                              </span>
-                              <MathText text={q.explanation} />
+                            <ExplanationView text={q.explanation} />
+                          )}
+
+                          {includeExplanations && (
+                            <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                              {(() => {
+                                const hasDiag =
+                                  extractDiagramsFromExplanation(q.explanation || '').diagrams.length > 0;
+                                const isBusy = diagramBusyIdx === idx;
+                                return (
+                                  <>
+                                    <select
+                                      aria-label={`Visual type for Question ${idx + 1}`}
+                                      value={cardVisualMode}
+                                      onChange={(e) =>
+                                        setCardVisualMode(e.target.value as SolutionVisualMode)
+                                      }
+                                      className="px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-slate-100"
+                                    >
+                                      {VISUAL_MODE_OPTIONS.map((opt) => (
+                                        <option key={opt.value} value={opt.value}>
+                                          {opt.shortLabel}
+                                        </option>
+                                      ))}
+                                    </select>
+                                    <button
+                                      type="button"
+                                      disabled={isBusy}
+                                      onClick={() => void handleGenerateCardDiagram(idx, cardVisualMode)}
+                                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-teal-300 dark:border-teal-800 bg-teal-50/70 dark:bg-teal-950/40 text-teal-800 dark:text-teal-300 hover:bg-teal-100 dark:hover:bg-teal-900/50 disabled:opacity-50 text-xs font-semibold cursor-pointer"
+                                    >
+                                      {isBusy ? (
+                                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                      ) : (
+                                        <ImageIcon className="w-3.5 h-3.5" />
+                                      )}
+                                      <span>
+                                        {isBusy
+                                          ? 'Generating Visual...'
+                                          : hasDiag
+                                            ? 'Regenerate Visual'
+                                            : 'Add Diagram / Pic'}
+                                      </span>
+                                    </button>
+                                    {hasDiag && (
+                                      <button
+                                        type="button"
+                                        disabled={isBusy}
+                                        onClick={() => handleRemoveCardDiagram(idx)}
+                                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:text-red-600 hover:border-red-200 dark:hover:border-red-900 text-xs font-medium cursor-pointer"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                        <span>Remove Diagram</span>
+                                      </button>
+                                    )}
+                                  </>
+                                );
+                              })()}
                             </div>
                           )}
                         </>

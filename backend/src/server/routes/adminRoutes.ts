@@ -30,7 +30,23 @@ import { canAssignRole } from '../../utils/permissions.ts';
 
 export const adminRouter = Router();
 
-function maskEnvKey(envName: string): { configured: boolean; maskedKey: string } {
+function maskEnvKey(envName: string, slug?: string): { configured: boolean; maskedKey: string } {
+  if (slug === 'cloudflare' || envName === 'CLOUDFLARE_API_TOKEN') {
+    const accountId = (process.env.CLOUDFLARE_ACCOUNT_ID || '').trim();
+    const token = (process.env.CLOUDFLARE_API_TOKEN || '').trim();
+    const acctOk = /^[a-f0-9]{32}$/i.test(accountId);
+    const tokenOk = token.length >= 16 && !/^(MY_|YOUR_|PLACEHOLDER|REPLACE_)/i.test(token);
+    if (!acctOk || !tokenOk) {
+      return {
+        configured: false,
+        maskedKey: 'Needs CLOUDFLARE_ACCOUNT_ID + CLOUDFLARE_API_TOKEN',
+      };
+    }
+    return {
+      configured: true,
+      maskedKey: 'Managed via CLOUDFLARE_ACCOUNT_ID + CLOUDFLARE_API_TOKEN (••••••••)',
+    };
+  }
   const raw = (process.env[envName] || '').trim();
   if (!raw || raw.length < 8 || /^(MY_|YOUR_|PLACEHOLDER|REPLACE_)/i.test(raw)) {
     return { configured: false, maskedKey: 'Not configured' };
@@ -343,7 +359,7 @@ adminRouter.get('/providers', requireAuth, async (req: AuthRequest, res) => {
 
     res.json({
       providers: providers.map((p) => {
-        const keyInfo = maskEnvKey(p.envKeyName);
+        const keyInfo = maskEnvKey(p.envKeyName, p.slug);
         return {
           ...p,
           keyConfigured: keyInfo.configured,

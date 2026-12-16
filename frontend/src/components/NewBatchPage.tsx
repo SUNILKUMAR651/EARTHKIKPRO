@@ -2,7 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, FileUp, Play, Sparkles, Trash2 } from 'lucide-react';
 import { apiFetch } from '../lib/api.ts';
 import { parseMCQText, type ParsedMCQ } from '../utils/mcqParser.ts';
-import { MathText } from './MathText.tsx';
+import { ExplanationView } from './ExplanationView.tsx';
+import { QuestionStemView } from './QuestionStemView.tsx';
 import type { AIModelRecord, AIProviderRecord, BatchRecord, PromptTemplateRecord } from '../types/app.ts';
 
 interface NewBatchPageProps {
@@ -30,12 +31,14 @@ const SUBJECTS = [
 ];
 
 const SOLUTION_LENGTHS = [
-  'Answer Only',
-  'Short Explanation',
+  'Numbered Exam Points (1, 2, 3...)',
+  'Point-wise Exam Discussion',
   'Normal Explanation',
   'Detailed Explanation',
-  'Step-by-Step Solution',
   'Exam-Oriented Explanation',
+  'Step-by-Step Solution',
+  'Short Explanation',
+  'Answer Only',
 ];
 
 const OUTPUT_LANGUAGES = [
@@ -79,7 +82,7 @@ export const NewBatchPage: React.FC<NewBatchPageProps> = ({
   // Configuration
   const [subject, setSubject] = useState('General Knowledge');
   const [customSubject, setCustomSubject] = useState('');
-  const [solutionLength, setSolutionLength] = useState('Normal Explanation');
+  const [solutionLength, setSolutionLength] = useState('Numbered Exam Points (1, 2, 3...)');
   const [outputLanguage, setOutputLanguage] = useState('Same as original question');
   const [customLanguage, setCustomLanguage] = useState('');
   const [answerFormat, setAnswerFormat] = useState('(A) Option Text');
@@ -148,6 +151,10 @@ export const NewBatchPage: React.FC<NewBatchPageProps> = ({
 
   const warningCount = useMemo(
     () => parsedQuestions.filter((q) => q.validationWarnings.length > 0).length,
+    [parsedQuestions],
+  );
+  const preSolvedCount = useMemo(
+    () => parsedQuestions.filter((q) => Boolean(q.correctOption && q.explanation)).length,
     [parsedQuestions],
   );
 
@@ -231,6 +238,8 @@ export const NewBatchPage: React.FC<NewBatchPageProps> = ({
             originalNumber: q.originalNumber,
             originalText: q.originalText,
             options: q.options.map((o) => ({ key: o.key, text: o.text })),
+            correctOption: q.correctOption ?? null,
+            explanation: q.explanation ?? null,
             detectedLanguage: q.detectedLanguage,
             sourcePage: q.sourcePage ?? null,
             validationWarnings: q.validationWarnings,
@@ -428,17 +437,19 @@ export const NewBatchPage: React.FC<NewBatchPageProps> = ({
                     )}
 
                     <textarea
-                      rows={2}
+                      rows={Math.min(8, Math.max(2, q.originalText.split('\n').length))}
                       aria-label={`Question ${q.originalNumber} text`}
                       value={q.originalText}
                       onChange={(e) => updateQuestionField(idx, 'originalText', e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/60 text-sm text-slate-900 dark:text-slate-100"
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/60 text-sm text-slate-900 dark:text-slate-100 font-normal leading-relaxed"
                     />
 
-                    {q.originalText.includes('$') && (
-                      <div className="text-xs text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/40 px-3 py-2 rounded-lg border border-slate-200/70 dark:border-slate-800">
-                        <span className="text-slate-400 mr-2">KaTeX Preview:</span>
-                        <MathText text={q.originalText} />
+                    {(q.originalText.includes('$') || q.originalText.includes('|') || q.originalText.includes('\n')) && (
+                      <div className="text-xs text-slate-700 dark:text-slate-200 bg-slate-50 dark:bg-slate-800/40 px-3 py-2.5 rounded-lg border border-slate-200/70 dark:border-slate-800 space-y-1.5">
+                        <div className="text-[11px] font-semibold uppercase tracking-wide text-teal-700 dark:text-teal-400">
+                          Formatted Preview
+                        </div>
+                        <QuestionStemView text={q.originalText} compact />
                       </div>
                     )}
 
@@ -467,6 +478,19 @@ export const NewBatchPage: React.FC<NewBatchPageProps> = ({
                       >
                         + Add missing option
                       </button>
+                    )}
+
+                    {(q.correctOption || q.explanation) && (
+                      <div className="space-y-1.5 pt-1">
+                        {q.correctOption && (
+                          <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                            Answer: {q.correctOption}
+                          </div>
+                        )}
+                        {q.explanation && (
+                          <ExplanationView text={q.explanation} label="Solution:" />
+                        )}
+                      </div>
                     )}
                   </div>
                 ))}
@@ -746,7 +770,9 @@ export const NewBatchPage: React.FC<NewBatchPageProps> = ({
               onClick={() => void handleSubmitBatch(false)}
               className="w-full py-2 px-4 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-750 disabled:opacity-50 text-slate-700 dark:text-slate-200 font-medium text-xs transition-colors cursor-pointer"
             >
-              Save Draft Without Running AI
+              {preSolvedCount > 0
+                ? `Save Solved Batch (${preSolvedCount} with Solutions)`
+                : 'Save Draft Without Running AI'}
             </button>
           </div>
         </aside>

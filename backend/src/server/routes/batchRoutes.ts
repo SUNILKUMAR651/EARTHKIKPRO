@@ -13,6 +13,7 @@ import {
   promptTemplates,
   questionRevisions,
   questions,
+  usageRecords,
   userLimits,
 } from '../../db/schema.ts';
 import { type AuthRequest, logAudit, requireAuth, requirePermission } from '../auth.ts';
@@ -23,8 +24,14 @@ import {
   recalculateBatchStats,
   subscribeBatchSSE,
 } from '../batchWorker.ts';
-import { extractDocumentWithVisionOCR, solveMCQWithAI } from '../aiService.ts';
+import {
+  extractDocumentWithVisionOCR,
+  generateSolutionDiagramWithAI,
+  solveMCQWithAI,
+} from '../aiService.ts';
 import { computeContentHash, parseMCQText, parseStructuredRowsToMCQs } from '../../utils/mcqParser.ts';
+import { extractDiagramsFromExplanation, upsertDiagramInExplanation } from '../../utils/diagramHelper.ts';
+import { ensurePythonSvgServiceRunning, getPythonSvgHealth } from '../pythonSvgClient.ts';
 
 export const batchRouter = Router();
 
@@ -32,6 +39,126 @@ const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 25 * 1024 * 1024 },
 });
+
+function decodeHtmlEntities(input: string): string {
+  return input
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&#(\d+);/g, (_, dec) => {
+      const code = Number(dec);
+      return Number.isFinite(code) && code > 0 ? String.fromCodePoint(code) : _;
+    })
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => {
+      const code = parseInt(hex, 16);
+      return Number.isFinite(code) && code > 0 ? String.fromCodePoint(code) : _;
+    });
+}
+
+const SUP_DIGIT_MAP: Record<string, string> = {
+  '0': '⁰', '1': '¹', '2': '²', '3': '³', '4': '⁴',
+  '5': '⁵', '6': '⁶', '7': '⁷', '8': '⁸', '9': '⁹',
+  '+': '⁺', '-': '⁻',
+};
+const SUB_DIGIT_MAP: Record<string, string> = {
+  '0': '₀', '1': '₁', '2': '₂', '3': '₃', '4': '₄',
+  '5': '₅', '6': '₆', '7': '₇', '8': '₈', '9': '₉',
+  '+': '₊', '-': '₋',
+};
+
+function inlineHtmlToText(fragment: string): string {
+  const withScripts = fragment
+    .replace(/<br\s*\/?>/gi, ' ')
+    .replace(/<sup[^>]*>([\s\S]*?)<\/sup>/gi, (_, inner: string) => {
+      const plain = inner.replace(/<[^>]+>/g, '').trim();
+      return [...plain].every((c) => SUP_DIGIT_MAP[c]) ? [...plain].map((c) => SUP_DIGIT_MAP[c]).join('') : `^${plain}`;
+    })
+    .replace(/<sub[^>]*>([\s\S]*?)<\/sub>/gi, (_, inner: string) => {
+      const plain = inner.replace(/<[^>]+>/g, '').trim();
+      return [...plain].every((c) => SUB_DIGIT_MAP[c]) ? [...plain].map((c) => SUB_DIGIT_MAP[c]).join('') : plain;
+    })
+    .replace(/<[^>]+>/g, '');
+  return decodeHtmlEntities(withScripts).replace(/\s+/g, ' ').trim();
+}
+
+async function extractDocxCleanText(buffer: Buffer): Promise<string> {
+  const [rawRes, htmlRes] = await Promise.all([
+    mammoth.extractRawText({ buffer }),
+    mammoth.convertToHtml({ buffer }),
+  ]);
+  const html = htmlRes.value || '';
+  const hasRichStructure = /<table\b|<ol\b/i.test(html);
+  if (!hasRichStructure) {
+    return rawRes.value || '';
+  }
+
+  let transformed = html;
+  // Convert <table> rows into tab-separated lines
+  transformed = transformed.replace(/<table[^>]*>([\s\S]*?)<\/table>/gi, (_, tableInner: string) => {
+    const rowLines: string[] = [];
+    const trMatches = tableInner.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/gi);
+    for (const tr of trMatches) {
+      const cells: string[] = [];
+      const cellMatches = tr[1].matchAll(/<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/gi);
+      for (const cell of cellMatches) {
+        cells.push(inlineHtmlToText(cell[1]));
+      }
+      if (cells.some(Boolean)) {
+        rowLines.push(cells.join('\t'));
+      }
+    }
+    return `\n${rowLines.join('\n')}\n`;
+  });
+
+  // Preserve Word ordered list (<ol>) numbers (e.g. 1 ..., 2 ..., 3 ...)
+  transformed = transformed.replace(/<ol[^>]*>([\s\S]*?)<\/ol>/gi, (_, olInner: string) => {
+    let idx = 1;
+    const itemLines: string[] = [];
+    const liMatches = olInner.matchAll(/<li[^>]*>([\s\S]*?)<\/li>/gi);
+    for (const li of liMatches) {
+      const txt = inlineHtmlToText(li[1]);
+      if (txt) {
+        itemLines.push(`${idx} ${txt}`);
+        idx++;
+      }
+    }
+    return `\n${itemLines.join('\n')}\n`;
+  });
+
+  transformed = transformed.replace(/<ul[^>]*>([\s\S]*?)<\/ul>/gi, (_, ulInner: string) => {
+    const itemLines: string[] = [];
+    const liMatches = ulInner.matchAll(/<li[^>]*>([\s\S]*?)<\/li>/gi);
+    for (const li of liMatches) {
+      const txt = inlineHtmlToText(li[1]);
+      if (txt) itemLines.push(`• ${txt}`);
+    }
+    return `\n${itemLines.join('\n')}\n`;
+  });
+
+  // Convert remaining paragraphs/headings/breaks to newlines
+  transformed = transformed
+    .replace(/<\/?(?:p|h[1-6]|div|blockquote)[^>]*>/gi, '\n')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<sup[^>]*>([\s\S]*?)<\/sup>/gi, (_, inner: string) => {
+      const plain = inner.replace(/<[^>]+>/g, '').trim();
+      return [...plain].every((c) => SUP_DIGIT_MAP[c]) ? [...plain].map((c) => SUP_DIGIT_MAP[c]).join('') : `^${plain}`;
+    })
+    .replace(/<sub[^>]*>([\s\S]*?)<\/sub>/gi, (_, inner: string) => {
+      const plain = inner.replace(/<[^>]+>/g, '').trim();
+      return [...plain].every((c) => SUB_DIGIT_MAP[c]) ? [...plain].map((c) => SUB_DIGIT_MAP[c]).join('') : plain;
+    })
+    .replace(/<[^>]+>/g, '');
+
+  const lines = decodeHtmlEntities(transformed)
+    .split('\n')
+    .map((l) => l.replace(/[ ]{2,}/g, ' ').trimEnd())
+    .filter((l, idx, arr) => l.trim().length > 0 || (idx > 0 && arr[idx - 1].trim().length > 0));
+
+  return lines.join('\n').trim() || rawRes.value || '';
+}
 
 function validateFileSignature(buffer: Buffer, fileName: string): 'pdf' | 'docx' | 'xlsx' | 'csv' | 'txt' | 'image' | null {
   const ext = fileName.toLowerCase().split('.').pop() || '';
@@ -166,8 +293,7 @@ batchRouter.post(
         }
 
         if (kind === 'docx') {
-          const extracted = await mammoth.extractRawText({ buffer: req.file.buffer });
-          const text = extracted.value || '';
+          const text = await extractDocxCleanText(req.file.buffer);
           const parsed = parseMCQText(text);
           res.json({ rawText: text, questions: parsed, sourceType: 'docx' });
           return;
@@ -294,7 +420,7 @@ batchRouter.get('/batches', requireAuth, async (req: AuthRequest, res) => {
 const createBatchSchema = z.object({
   title: z.string().min(2).max(160),
   subject: z.string().min(1).max(80).default('General Knowledge'),
-  solutionLength: z.string().default('Normal Explanation'),
+  solutionLength: z.string().default('Numbered Exam Points (1, 2, 3...)'),
   outputLanguage: z.string().default('Same as original question'),
   answerFormat: z.string().default('(A) Option Text'),
   optionFormat: z.string().default('(A) (B) (C) (D)'),
@@ -318,6 +444,8 @@ const createBatchSchema = z.object({
             text: z.string(),
           }),
         ),
+        correctOption: z.string().max(16).nullable().optional(),
+        explanation: z.string().nullable().optional(),
         detectedLanguage: z.string().optional(),
         sourcePage: z.number().int().nullable().optional(),
         validationWarnings: z.array(z.string()).optional(),
@@ -387,6 +515,11 @@ batchRouter.post(
         promptVersion = tpl?.currentVersion ?? null;
       }
 
+      const preSolvedCount = !data.startImmediately
+        ? data.questions.filter((q) => Boolean(q.correctOption?.trim() && q.explanation?.trim())).length
+        : 0;
+      const allPreSolved = !data.startImmediately && preSolvedCount === data.questions.length;
+
       const createdBatch = await db.transaction(async (tx) => {
         const [batch] = await tx
           .insert(batches)
@@ -407,29 +540,45 @@ batchRouter.post(
             aiModel: data.aiModel,
             promptTemplateId: data.promptTemplateId ?? null,
             promptVersion,
-            status: data.startImmediately ? 'queued' : 'pending',
+            status: data.startImmediately ? 'queued' : allPreSolved ? 'completed' : 'pending',
             totalQuestions: data.questions.length,
+            completedQuestions: preSolvedCount,
           })
           .returning();
 
-        const questionValues = data.questions.map((q, idx) => ({
-          batchId: batch.id,
-          organizationId: profile.organizationId,
-          originalNumber: q.originalNumber,
-          sequenceIndex: idx,
-          originalText: q.originalText.trim(),
-          originalOptionsJson: q.options,
-          detectedLanguage: q.detectedLanguage || 'English',
-          detectedSubject: data.subject,
-          sourcePage: q.sourcePage ?? null,
-          validationWarningsJson: q.validationWarnings ?? [],
-          processingStatus: data.startImmediately ? 'queued' : 'pending',
-          reviewStatus: 'pending',
-          contentHash: computeContentHash(
-            q.originalText,
-            q.options.map((o) => ({ key: o.key, rawLabel: `(${o.key})`, text: o.text })),
-          ),
-        }));
+        const questionValues = data.questions.map((q, idx) => {
+          const cleanOpt = q.correctOption?.trim() || null;
+          const cleanExp = q.explanation?.trim() || null;
+          const isPreSolved = !data.startImmediately && Boolean(cleanOpt && cleanExp);
+          const matchedOpt = cleanOpt ? q.options.find((o) => o.key === cleanOpt) : undefined;
+          return {
+            batchId: batch.id,
+            organizationId: profile.organizationId,
+            originalNumber: q.originalNumber,
+            sequenceIndex: idx,
+            originalText: q.originalText.trim(),
+            originalOptionsJson: q.options,
+            ...(cleanOpt || cleanExp
+              ? {
+                  formattedText: q.originalText.trim(),
+                  formattedOptionsJson: q.options,
+                  correctOption: cleanOpt,
+                  correctAnswerText: matchedOpt?.text ?? null,
+                  explanation: cleanExp,
+                }
+              : {}),
+            detectedLanguage: q.detectedLanguage || 'English',
+            detectedSubject: data.subject,
+            sourcePage: q.sourcePage ?? null,
+            validationWarningsJson: q.validationWarnings ?? [],
+            processingStatus: data.startImmediately ? 'queued' : isPreSolved ? 'completed' : 'pending',
+            reviewStatus: 'pending',
+            contentHash: computeContentHash(
+              q.originalText,
+              q.options.map((o) => ({ key: o.key, rawLabel: `(${o.key})`, text: o.text })),
+            ),
+          };
+        });
 
         await tx.insert(questions).values(questionValues);
         return batch;
@@ -1189,4 +1338,247 @@ batchRouter.get('/questions/:id/revisions', requireAuth, async (req: AuthRequest
     console.error('Get revisions error:', error);
     res.status(500).json({ error: 'Failed to load revision history.' });
   }
+});
+
+// Generate or regenerate a textbook diagram/picture inside a saved question's solution
+batchRouter.post(
+  '/questions/:id/diagram',
+  requireAuth,
+  requirePermission('review_questions'),
+  async (req: AuthRequest, res) => {
+    try {
+      const profile = req.profile!;
+      const questionId = parseInt(String(req.params.id), 10);
+      if (Number.isNaN(questionId)) {
+        res.status(400).json({ error: 'Invalid question ID.' });
+        return;
+      }
+
+      const [existing] = await db
+        .select()
+        .from(questions)
+        .where(and(eq(questions.id, questionId), eq(questions.organizationId, profile.organizationId)))
+        .limit(1);
+
+      if (!existing) {
+        res.status(404).json({ error: 'Question not found.' });
+        return;
+      }
+
+      const customPrompt =
+        typeof req.body?.customPrompt === 'string' ? req.body.customPrompt.trim().slice(0, 300) : '';
+      const validModes = [
+        'auto',
+        'python_fast_svg',
+        'ai_image',
+        'scientific_svg',
+        'math_plot',
+        'flowchart_mermaid',
+      ] as const;
+      const rawMode = typeof req.body?.visualMode === 'string' ? req.body.visualMode.trim() : 'auto';
+      const visualMode = (validModes as readonly string[]).includes(rawMode)
+        ? (rawMode as (typeof validModes)[number])
+        : 'auto';
+
+      const result = await generateSolutionDiagramWithAI({
+        questionText: existing.formattedText || existing.originalText,
+        correctAnswerText: existing.correctAnswerText || '',
+        explanation: existing.explanation || '',
+        subject: existing.detectedSubject,
+        topic: existing.topic,
+        language: existing.detectedLanguage,
+        customPrompt: customPrompt || undefined,
+        visualMode,
+      });
+
+      const nextExplanation = upsertDiagramInExplanation(existing.explanation || '', result.diagram);
+
+      const [updated] = await db
+        .update(questions)
+        .set({
+          explanation: nextExplanation,
+          tokenCount: (existing.tokenCount || 0) + result.promptTokens + result.completionTokens,
+          updatedAt: new Date(),
+        })
+        .where(eq(questions.id, questionId))
+        .returning();
+
+      await db.insert(questionRevisions).values({
+        questionId,
+        editedBy: profile.id,
+        previousDataJson: { explanation: existing.explanation },
+        newDataJson: { explanation: updated.explanation },
+        reason: customPrompt
+          ? `AI Visual generated (${result.diagram.source || visualMode}: ${customPrompt.slice(0, 60)})`
+          : `AI Visual generated (${result.diagram.source || visualMode})`,
+      });
+
+      await db.insert(usageRecords).values({
+        organizationId: profile.organizationId,
+        userId: profile.id,
+        batchId: existing.batchId,
+        providerSlug: result.providerUsed || 'gemini',
+        modelId: result.modelUsed,
+        requestCount: 1,
+        promptTokens: result.promptTokens,
+        completionTokens: result.completionTokens,
+        totalTokens: result.promptTokens + result.completionTokens,
+        estimatedCostUsd: result.estimatedCostUsd,
+      });
+
+      await logAudit({
+        organizationId: profile.organizationId,
+        userId: profile.id,
+        action: 'question_diagram_generated',
+        entityType: 'question',
+        entityId: questionId,
+        details: {
+          caption: result.diagram.caption,
+          visualKind: result.diagram.visualKind,
+          provider: result.providerUsed,
+          model: result.modelUsed,
+        },
+        ipAddress: req.ip,
+      });
+
+      res.json({
+        question: updated,
+        diagram: result.diagram,
+        providerUsed: result.providerUsed,
+        modelUsed: result.modelUsed,
+        fallbackNotice: result.fallbackNotice,
+      });
+    } catch (error) {
+      console.error('Generate question diagram error:', error);
+      const message = error instanceof Error ? error.message : 'Failed to generate solution diagram.';
+      res.status(500).json({ error: message });
+    }
+  },
+);
+
+// Remove an attached diagram from a saved question's solution
+batchRouter.delete(
+  '/questions/:id/diagram',
+  requireAuth,
+  requirePermission('review_questions'),
+  async (req: AuthRequest, res) => {
+    try {
+      const profile = req.profile!;
+      const questionId = parseInt(String(req.params.id), 10);
+      if (Number.isNaN(questionId)) {
+        res.status(400).json({ error: 'Invalid question ID.' });
+        return;
+      }
+
+      const [existing] = await db
+        .select()
+        .from(questions)
+        .where(and(eq(questions.id, questionId), eq(questions.organizationId, profile.organizationId)))
+        .limit(1);
+
+      if (!existing) {
+        res.status(404).json({ error: 'Question not found.' });
+        return;
+      }
+
+      const nextExplanation = upsertDiagramInExplanation(existing.explanation || '', null);
+
+      const [updated] = await db
+        .update(questions)
+        .set({
+          explanation: nextExplanation,
+          updatedAt: new Date(),
+        })
+        .where(eq(questions.id, questionId))
+        .returning();
+
+      await db.insert(questionRevisions).values({
+        questionId,
+        editedBy: profile.id,
+        previousDataJson: { explanation: existing.explanation },
+        newDataJson: { explanation: updated.explanation },
+        reason: 'Solution Diagram removed',
+      });
+
+      res.json({ question: updated });
+    } catch (error) {
+      console.error('Delete question diagram error:', error);
+      res.status(500).json({ error: 'Failed to remove solution diagram.' });
+    }
+  },
+);
+
+// Stateless diagram generation for unsaved Book/Topic Generator preview MCQs
+batchRouter.post(
+  '/diagrams/generate',
+  requireAuth,
+  requirePermission('create_batch'),
+  async (req: AuthRequest, res) => {
+    try {
+      const profile = req.profile!;
+      const schema = z.object({
+        questionText: z.string().min(3).max(2500),
+        correctAnswerText: z.string().max(500).optional(),
+        explanation: z.string().max(25000).optional(),
+        subject: z.string().max(100).optional(),
+        topic: z.string().max(160).optional(),
+        language: z.string().max(60).optional(),
+        customPrompt: z.string().max(300).optional(),
+        visualMode: z
+          .enum([
+            'auto',
+            'python_fast_svg',
+            'ai_image',
+            'scientific_svg',
+            'math_plot',
+            'flowchart_mermaid',
+          ])
+          .optional(),
+      });
+
+      const parsed = schema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Please provide valid question details to generate a diagram.' });
+        return;
+      }
+
+      const cleanInput = {
+        ...parsed.data,
+        explanation: parsed.data.explanation
+          ? extractDiagramsFromExplanation(parsed.data.explanation).textOnly.slice(0, 6000)
+          : undefined,
+      };
+      const result = await generateSolutionDiagramWithAI(cleanInput);
+
+      await db.insert(usageRecords).values({
+        organizationId: profile.organizationId,
+        userId: profile.id,
+        providerSlug: result.providerUsed || 'gemini',
+        modelId: result.modelUsed,
+        requestCount: 1,
+        promptTokens: result.promptTokens,
+        completionTokens: result.completionTokens,
+        totalTokens: result.promptTokens + result.completionTokens,
+        estimatedCostUsd: result.estimatedCostUsd,
+      });
+
+      res.json({
+        diagram: result.diagram,
+        providerUsed: result.providerUsed,
+        modelUsed: result.modelUsed,
+        fallbackNotice: result.fallbackNotice,
+      });
+    } catch (error) {
+      console.error('Standalone diagram generation error:', error);
+      const message = error instanceof Error ? error.message : 'Failed to generate solution diagram.';
+      res.status(500).json({ error: message });
+    }
+  },
+);
+
+// Authenticated health status for local Python Fast SVG API engine
+batchRouter.get('/diagrams/python-status', requireAuth, async (_req, res) => {
+  await ensurePythonSvgServiceRunning();
+  const health = await getPythonSvgHealth();
+  res.json(health);
 });

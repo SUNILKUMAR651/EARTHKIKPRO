@@ -4,13 +4,25 @@ import {
   Check,
   CheckCircle2,
   History,
+  Image as ImageIcon,
+  Loader2,
   RefreshCw,
   Search,
   Sparkles,
+  Trash2,
   XCircle,
 } from 'lucide-react';
-import { apiFetch } from '../lib/api.ts';
+import { apiFetch, deleteQuestionDiagram, generateQuestionDiagram } from '../lib/api.ts';
+import {
+  extractDiagramsFromExplanation,
+  upsertDiagramInExplanation,
+  VISUAL_MODE_OPTIONS,
+  type SolutionDiagram,
+  type SolutionVisualMode,
+} from '../utils/diagramHelper.ts';
+import { ExplanationView } from './ExplanationView.tsx';
 import { MathText } from './MathText.tsx';
+import { QuestionStemView } from './QuestionStemView.tsx';
 import type { QuestionRecord } from '../types/app.ts';
 
 interface ReviewAndBankPageProps {
@@ -54,6 +66,10 @@ export const ReviewAndBankPage: React.FC<ReviewAndBankPageProps> = ({
   const [editOptions, setEditOptions] = useState<Array<{ key: string; text: string }>>([]);
   const [editCorrectOpt, setEditCorrectOpt] = useState('');
   const [editExplanation, setEditExplanation] = useState('');
+  const [attachedDiagram, setAttachedDiagram] = useState<SolutionDiagram | null>(null);
+  const [diagramPrompt, setDiagramPrompt] = useState('');
+  const [diagramMode, setDiagramMode] = useState<SolutionVisualMode>('auto');
+  const [diagramBusy, setDiagramBusy] = useState(false);
   const [editComment, setEditComment] = useState('');
   const [saving, setSaving] = useState(false);
   const [regenerating, setRegenerating] = useState(false);
@@ -98,7 +114,10 @@ export const ReviewAndBankPage: React.FC<ReviewAndBankPageProps> = ({
       q.formattedOptionsJson?.length ? q.formattedOptionsJson : q.originalOptionsJson || [],
     );
     setEditCorrectOpt(q.correctOption || '');
-    setEditExplanation(q.explanation || '');
+    const extracted = extractDiagramsFromExplanation(q.explanation || '');
+    setEditExplanation(extracted.textOnly);
+    setAttachedDiagram(extracted.diagrams[0] ?? null);
+    setDiagramPrompt('');
     setEditComment(q.reviewerComment || '');
     setShowRevisions(false);
   };
@@ -110,6 +129,7 @@ export const ReviewAndBankPage: React.FC<ReviewAndBankPageProps> = ({
     setSaving(true);
     try {
       const matchedOpt = editOptions.find((o) => o.key === editCorrectOpt);
+      const fullExplanation = upsertDiagramInExplanation(editExplanation, attachedDiagram);
       const res = await apiFetch<{ question: QuestionRecord }>(`/api/questions/${activeQuestion.id}`, {
         method: 'PATCH',
         body: JSON.stringify({
@@ -117,7 +137,7 @@ export const ReviewAndBankPage: React.FC<ReviewAndBankPageProps> = ({
           formattedOptionsJson: editOptions,
           correctOption: editCorrectOpt,
           correctAnswerText: matchedOpt?.text ?? activeQuestion.correctAnswerText ?? '',
-          explanation: editExplanation,
+          explanation: fullExplanation,
           reviewerComment: editComment,
           ...(nextStatus ? { reviewStatus: nextStatus } : {}),
           reason: nextStatus ? `Marked ${nextStatus}` : 'Edited formatted content',
@@ -154,6 +174,49 @@ export const ReviewAndBankPage: React.FC<ReviewAndBankPageProps> = ({
       onNotify(err instanceof Error ? err.message : 'Regeneration failed.', 'error');
     } finally {
       setRegenerating(false);
+    }
+  };
+
+  const handleGenerateDiagram = async () => {
+    if (!activeQuestion) return;
+    setDiagramBusy(true);
+    try {
+      const res = await generateQuestionDiagram<QuestionRecord>(activeQuestion.id, {
+        customPrompt: diagramPrompt.trim() || undefined,
+        visualMode: diagramMode,
+      });
+      setQuestions((prev) =>
+        prev.map((q) => (q.id === res.question.id ? { ...q, ...res.question } : q)),
+      );
+      setAttachedDiagram(res.diagram);
+      setDiagramPrompt('');
+      onNotify(
+        res.fallbackNotice
+          ? `${res.diagram.caption} — ${res.fallbackNotice}`
+          : `Generated ${res.diagram.source || 'visual'}: ${res.diagram.caption}`,
+        'success',
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to generate diagram.', 'error');
+    } finally {
+      setDiagramBusy(false);
+    }
+  };
+
+  const handleRemoveDiagram = async () => {
+    if (!activeQuestion) return;
+    setDiagramBusy(true);
+    try {
+      const res = await deleteQuestionDiagram<QuestionRecord>(activeQuestion.id);
+      setQuestions((prev) =>
+        prev.map((q) => (q.id === res.question.id ? { ...q, ...res.question } : q)),
+      );
+      setAttachedDiagram(null);
+      onNotify('Removed diagram from solution.', 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to remove diagram.', 'error');
+    } finally {
+      setDiagramBusy(false);
     }
   };
 
@@ -464,7 +527,7 @@ export const ReviewAndBankPage: React.FC<ReviewAndBankPageProps> = ({
                   Original Unmodified Input (Preserved)
                 </div>
                 <div className="text-sm text-slate-800 dark:text-slate-200">
-                  <MathText text={activeQuestion.originalText} />
+                  <QuestionStemView text={activeQuestion.originalText} compact />
                 </div>
               </div>
 
@@ -535,9 +598,90 @@ export const ReviewAndBankPage: React.FC<ReviewAndBankPageProps> = ({
                   onChange={(e) => setEditExplanation(e.target.value)}
                   className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm text-slate-900 dark:text-slate-100 leading-relaxed"
                 />
-                {editExplanation.includes('$') && (
-                  <div className="mt-2 p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 text-xs text-slate-700 dark:text-slate-200">
-                    <MathText text={editExplanation} />
+                {(editCorrectOpt || editExplanation.trim()) && (
+                  <div className="mt-2 space-y-1.5">
+                    {editCorrectOpt && (
+                      <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                        Answer: {editCorrectOpt}
+                      </div>
+                    )}
+                    {editExplanation.trim() && (
+                      <ExplanationView
+                        text={upsertDiagramInExplanation(editExplanation, attachedDiagram)}
+                        label="Solution:"
+                      />
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Solution Diagram / Picture Generator */}
+              <div className="p-3.5 rounded-lg bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200">
+                    <ImageIcon className="w-4 h-4 text-[#0D9488]" />
+                    <span>Solution Diagram / Picture (Word, PDF & HTML Ready)</span>
+                  </div>
+                  {attachedDiagram && canReview && (
+                    <button
+                      type="button"
+                      disabled={diagramBusy}
+                      onClick={() => void handleRemoveDiagram()}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 disabled:opacity-50 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Remove Diagram</span>
+                    </button>
+                  )}
+                </div>
+
+                {!editExplanation.trim() && attachedDiagram && (
+                  <ExplanationView
+                    text={upsertDiagramInExplanation('', attachedDiagram)}
+                    label="Attached Diagram"
+                  />
+                )}
+
+                {canReview && (
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <select
+                      aria-label="Solution visual style"
+                      value={diagramMode}
+                      onChange={(e) => setDiagramMode(e.target.value as SolutionVisualMode)}
+                      className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-medium text-slate-900 dark:text-slate-100"
+                    >
+                      {VISUAL_MODE_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      value={diagramPrompt}
+                      onChange={(e) => setDiagramPrompt(e.target.value)}
+                      placeholder="Optional focus (e.g. plot y=x²-4, Parliament flowchart, volcano cross-section)..."
+                      className="flex-1 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-slate-100"
+                    />
+                    <button
+                      type="button"
+                      disabled={diagramBusy}
+                      onClick={() => void handleGenerateDiagram()}
+                      className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#0D9488] hover:bg-teal-700 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+                    >
+                      {diagramBusy ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <ImageIcon className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        {diagramBusy
+                          ? 'Generating...'
+                          : attachedDiagram
+                            ? 'Regenerate Visual'
+                            : 'Generate Diagram / Pic'}
+                      </span>
+                    </button>
                   </div>
                 )}
               </div>

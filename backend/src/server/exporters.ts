@@ -1,21 +1,61 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Document, HeadingLevel, Packer, Paragraph, TextRun } from 'docx';
+import {
+  AlignmentType,
+  BorderStyle,
+  Document,
+  Footer,
+  Header,
+  ImageRun,
+  Packer,
+  PageBreak,
+  PageNumber,
+  Paragraph,
+  ShadingType,
+  Table,
+  TableCell,
+  TableRow,
+  TextRun,
+  WidthType,
+} from 'docx';
 import ExcelJS from 'exceljs';
 import PDFDocument from 'pdfkit';
+import {
+  formatExplanationMarkdownLines,
+  formatExplanationPlainLines,
+  parsePointWiseExplanation,
+  parseQuestionStemBlocks,
+} from '../utils/explanationFormatter.ts';
+import {
+  cleanMathForDocumentExport,
+  splitTextForPdfRuns,
+  splitTextForWordRuns,
+} from '../utils/mathSanitizer.ts';
+import { extractDiagramsFromExplanation } from '../utils/diagramHelper.ts';
+import { renderVisualToRaster } from '../utils/diagramRenderer.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const DEVA_REGEX = /[\u0900-\u097F]/;
-
 let cachedDevaFont: Buffer | null = null;
 let cachedLatinFont: Buffer | null = null;
+let cachedMathFont: Buffer | null = null;
+let cachedMathBoldFont: Buffer | null = null;
 
-function loadPdfFonts(): { deva: Buffer | null; latin: Buffer | null } {
-  if (cachedDevaFont && cachedLatinFont) {
-    return { deva: cachedDevaFont, latin: cachedLatinFont };
+function loadPdfFonts(): {
+  deva: Buffer | null;
+  latin: Buffer | null;
+  math: Buffer | null;
+  mathBold: Buffer | null;
+} {
+  if (cachedDevaFont && cachedLatinFont && cachedMathFont && cachedMathBoldFont) {
+    return {
+      deva: cachedDevaFont,
+      latin: cachedLatinFont,
+      math: cachedMathFont,
+      mathBold: cachedMathBoldFont,
+    };
   }
   const candidates = [
     path.resolve(__dirname, '../assets/fonts'),
@@ -25,29 +65,31 @@ function loadPdfFonts(): { deva: Buffer | null; latin: Buffer | null } {
   for (const dir of candidates) {
     const devaPath = path.join(dir, 'NotoSansDevanagari.ttf');
     const latinPath = path.join(dir, 'NotoSans.ttf');
+    const mathPath = path.join(dir, 'DejaVuSans.ttf');
+    const mathBoldPath = path.join(dir, 'DejaVuSans-Bold.ttf');
     if (!cachedDevaFont && fs.existsSync(devaPath)) {
       cachedDevaFont = fs.readFileSync(devaPath);
     }
     if (!cachedLatinFont && fs.existsSync(latinPath)) {
       cachedLatinFont = fs.readFileSync(latinPath);
     }
+    if (!cachedMathFont && fs.existsSync(mathPath)) {
+      cachedMathFont = fs.readFileSync(mathPath);
+    }
+    if (!cachedMathBoldFont && fs.existsSync(mathBoldPath)) {
+      cachedMathBoldFont = fs.readFileSync(mathBoldPath);
+    }
   }
-  return { deva: cachedDevaFont, latin: cachedLatinFont };
+  return {
+    deva: cachedDevaFont,
+    latin: cachedLatinFont,
+    math: cachedMathFont,
+    mathBold: cachedMathBoldFont,
+  };
 }
 
 function cleanPdfText(input: string): string {
-  return String(input ?? '')
-    .replace(/\$\$([\s\S]*?)\$\$/g, '$1')
-    .replace(/\$([^$\n]+)\$/g, '$1')
-    .replace(/\\frac\{([^}]+)\}\{([^}]+)\}/g, '($1/$2)')
-    .replace(/\\times/g, '×')
-    .replace(/\\div/g, '÷')
-    .replace(/\\pm/g, '±')
-    .replace(/\\sqrt\{([^}]+)\}/g, '√($1)')
-    .replace(/\\pi/g, 'π')
-    .replace(/\\degree|\^\\circ/g, '°')
-    .replace(/\r\n/g, '\n')
-    .trim();
+  return cleanMathForDocumentExport(input);
 }
 
 export interface ExportQuestionItem {
@@ -98,6 +140,13 @@ function escapeHtml(str: string): string {
     .replace(/"/g, '&quot;');
 }
 
+function formatExplanationForSpreadsheet(raw: string): string {
+  const { textOnly, diagrams } = extractDiagramsFromExplanation(raw || '');
+  if (diagrams.length === 0) return textOnly;
+  const labels = diagrams.map((d) => `[चित्र / Diagram: ${d.caption || 'Solution Diagram'}]`).join('\n');
+  return textOnly ? `${textOnly}\n${labels}` : labels;
+}
+
 async function generateFastUnicodePdf(
   items: ExportQuestionItem[],
   config: ExportConfig,
@@ -124,13 +173,101 @@ async function generateFastUnicodePdf(
 
     const hasDevaFont = Boolean(fonts.deva);
     const hasLatinFont = Boolean(fonts.latin);
+    const hasMathFont = Boolean(fonts.math);
+    const hasMathBoldFont = Boolean(fonts.mathBold);
     if (fonts.deva) doc.registerFont('NotoDeva', fonts.deva);
     if (fonts.latin) doc.registerFont('NotoLatin', fonts.latin);
+    if (fonts.math) doc.registerFont('DejaVuMath', fonts.math);
+    if (fonts.mathBold) doc.registerFont('DejaVuMathBold', fonts.mathBold);
 
-    const pickFont = (text: string, bold = false): string => {
-      if (DEVA_REGEX.test(text) && hasDevaFont) return 'NotoDeva';
+    const resolvePdfFont = (role: 'deva' | 'math', bold = false): string => {
+      if (role === 'deva' && hasDevaFont) return 'NotoDeva';
+      if (bold) {
+        if (hasMathBoldFont) return 'DejaVuMathBold';
+        if (hasMathFont) return 'DejaVuMath';
+        if (hasLatinFont) return 'NotoLatin';
+        return 'Helvetica-Bold';
+      }
+      if (hasMathFont) return 'DejaVuMath';
       if (hasLatinFont) return 'NotoLatin';
-      return bold ? 'Helvetica-Bold' : 'Helvetica';
+      return 'Helvetica';
+    };
+
+    const measureRichPdfHeight = (
+      text: string,
+      opts: { width: number; fontSize: number; bold?: boolean; lineGap?: number },
+    ): number => {
+      const cleaned = cleanPdfText(text);
+      if (!cleaned) return opts.fontSize;
+      const runs = splitTextForPdfRuns(cleaned);
+      const primaryRole: 'deva' | 'math' = runs.some((r) => r.fontRole === 'deva') ? 'deva' : 'math';
+      doc.font(resolvePdfFont(primaryRole, opts.bold)).fontSize(opts.fontSize);
+      return doc.heightOfString(cleaned, { width: opts.width, lineGap: opts.lineGap ?? 2 });
+    };
+
+    const drawRichPdfText = (
+      text: string,
+      x: number,
+      y: number,
+      opts: {
+        width: number;
+        fontSize: number;
+        color: string;
+        bold?: boolean;
+        lineGap?: number;
+        align?: 'left' | 'center' | 'right' | 'justify';
+        lineBreak?: boolean;
+      },
+    ) => {
+      const cleaned = cleanPdfText(text);
+      if (!cleaned) return;
+      const lines = cleaned.split('\n');
+      let curY = y;
+      doc.fontSize(opts.fontSize).fillColor(opts.color);
+
+      for (const line of lines) {
+        if (!line) {
+          curY += opts.fontSize + (opts.lineGap ?? 2);
+          doc.y = curY;
+          continue;
+        }
+        const runs = splitTextForPdfRuns(line);
+        if (runs.length <= 1) {
+          const role = runs[0]?.fontRole ?? 'math';
+          doc.font(resolvePdfFont(role, opts.bold)).text(runs[0]?.text ?? line, x, curY, {
+            width: opts.width,
+            lineGap: opts.lineGap ?? 2,
+            align: opts.align,
+            lineBreak: opts.lineBreak,
+          });
+          curY = doc.y;
+        } else {
+          for (let idx = 0; idx < runs.length; idx++) {
+            const run = runs[idx];
+            const isFirst = idx === 0;
+            const isLast = idx === runs.length - 1;
+            doc.font(resolvePdfFont(run.fontRole, opts.bold));
+            if (isFirst) {
+              doc.text(run.text, x, curY, {
+                width: opts.width,
+                lineGap: opts.lineGap ?? 2,
+                align: opts.align,
+                lineBreak: opts.lineBreak,
+                continued: !isLast,
+              });
+            } else {
+              doc.text(run.text, {
+                width: opts.width,
+                lineGap: opts.lineGap ?? 2,
+                align: opts.align,
+                lineBreak: opts.lineBreak,
+                continued: !isLast,
+              });
+            }
+          }
+          curY = doc.y;
+        }
+      }
     };
 
     const pageWidth = doc.page.width;
@@ -143,23 +280,60 @@ async function generateFastUnicodePdf(
       }
     };
 
+    const drawPdfDiagram = (
+      visual: { svg?: string; imageDataUrl?: string },
+      caption: string,
+      baseLeftX: number,
+    ) => {
+      const rendered = renderVisualToRaster(visual, 960);
+      if (!rendered) return;
+      const availW = pageWidth - 46 - baseLeftX;
+      const maxImgW = Math.min(availW - 16, 400);
+      let drawW = maxImgW;
+      let drawH = (rendered.height / Math.max(rendered.width, 1)) * drawW;
+      if (drawH > 220) {
+        drawH = 220;
+        drawW = (rendered.width / Math.max(rendered.height, 1)) * drawH;
+      }
+      const boxH = drawH + 14;
+      ensureSpace(boxH + 28);
+      doc.y += 4;
+      const boxTop = doc.y;
+      const boxW = Math.min(availW, drawW + 16);
+      const boxX = baseLeftX + Math.max(0, (availW - boxW) / 2);
+      doc.rect(boxX, boxTop, boxW, boxH).fillAndStroke('#FFFFFF', '#CBD5E1');
+      const imgX = boxX + (boxW - drawW) / 2;
+      doc.image(rendered.buffer, imgX, boxTop + 7, { width: drawW, height: drawH });
+      doc.y = boxTop + boxH + 4;
+      const capLine = cleanPdfText(`चित्र / Figure: ${caption || 'Solution Diagram'}`);
+      drawRichPdfText(capLine, baseLeftX, doc.y, {
+        width: availW,
+        fontSize: 8.4,
+        color: '#475569',
+        align: 'center',
+        lineGap: 1.5,
+      });
+      doc.y += 6;
+    };
+
     // Title Banner
     const titleText = cleanPdfText(config.title || 'Practice Question Set');
     doc.rect(46, 54, contentWidth, 3).fill('#0D9488');
     doc.y = 66;
 
-    doc
-      .font(pickFont(titleText, true))
-      .fontSize(16)
-      .fillColor('#0F172A')
-      .text(titleText, 46, doc.y, { width: contentWidth });
+    drawRichPdfText(titleText, 46, doc.y, {
+      width: contentWidth,
+      fontSize: 16,
+      color: '#0F172A',
+      bold: true,
+    });
 
     const subtitle = `${items.length} Questions${config.includeAnswers && !config.separateAnswerKey ? '  •  With Answers' : ''}${config.includeExplanations && !config.separateAnswerKey ? ' & Explanations' : ''}${config.separateAnswerKey ? '  •  Separate Answer Key' : ''}`;
-    doc
-      .font(pickFont(subtitle))
-      .fontSize(9)
-      .fillColor('#64748B')
-      .text(subtitle, 46, doc.y + 3, { width: contentWidth });
+    drawRichPdfText(subtitle, 46, doc.y + 3, {
+      width: contentWidth,
+      fontSize: 9,
+      color: '#64748B',
+    });
 
     doc.moveTo(46, doc.y + 8).lineTo(pageWidth - 46, doc.y + 8).lineWidth(0.6).strokeColor('#CBD5E1').stroke();
     doc.y += 18;
@@ -167,16 +341,92 @@ async function generateFastUnicodePdf(
     // Questions Loop
     items.forEach((q, i) => {
       const num = getDisplayNum(q, i, config.numberingMode);
-      const qLine = cleanPdfText(`${num}. ${q.questionText}`);
+      const stemBlocks = parseQuestionStemBlocks(cleanPdfText(q.questionText));
+      const firstTextIdx = stemBlocks.findIndex((b) => b.kind === 'text');
+      const leadStem =
+        firstTextIdx === 0 && stemBlocks[0]?.kind === 'text'
+          ? `${num}. ${stemBlocks[0].text}`
+          : `${num}.`;
 
-      doc.font(pickFont(qLine, true)).fontSize(10.5);
-      const qHeight = doc.heightOfString(qLine, { width: contentWidth, lineGap: 2.5 });
+      const qHeight = measureRichPdfHeight(leadStem, {
+        width: contentWidth,
+        fontSize: 10.5,
+        bold: true,
+        lineGap: 2.5,
+      });
       ensureSpace(Math.min(qHeight + 68, 160));
 
-      doc
-        .fillColor('#0F172A')
-        .text(qLine, 46, doc.y, { width: contentWidth, lineGap: 2.5 });
-      doc.y += 5;
+      drawRichPdfText(leadStem, 46, doc.y, {
+        width: contentWidth,
+        fontSize: 10.5,
+        color: '#0F172A',
+        bold: true,
+        lineGap: 2.5,
+      });
+      doc.y += 4;
+
+      const startBlockIdx = firstTextIdx === 0 ? 1 : 0;
+      for (let bIdx = startBlockIdx; bIdx < stemBlocks.length; bIdx++) {
+        const blk = stemBlocks[bIdx];
+        if (blk.kind === 'table' && blk.headers.length > 0) {
+          const tblLeft = 56;
+          const tblW = contentWidth - 10;
+          const colCount = blk.headers.length;
+          const colW = tblW / colCount;
+          const allRows = [blk.headers, ...blk.rows];
+
+          doc.y += 2;
+          for (let rIdx = 0; rIdx < allRows.length; rIdx++) {
+            const row = allRows[rIdx];
+            const isHeader = rIdx === 0;
+            let maxCellH = 18;
+            for (let cIdx = 0; cIdx < colCount; cIdx++) {
+              const cellStr = cleanPdfText(row[cIdx] || '');
+              const ch = measureRichPdfHeight(cellStr, {
+                width: Math.max(colW - 10, 24),
+                fontSize: 9.1,
+                bold: isHeader,
+                lineGap: 1.8,
+              });
+              if (ch + 8 > maxCellH) maxCellH = ch + 8;
+            }
+            ensureSpace(Math.min(maxCellH + 6, 120));
+            const yRow = doc.y;
+            for (let cIdx = 0; cIdx < colCount; cIdx++) {
+              const cellX = tblLeft + cIdx * colW;
+              const fill = isHeader ? '#E6F4F1' : rIdx % 2 === 1 ? '#FFFFFF' : '#F8FAFC';
+              doc.rect(cellX, yRow, colW, maxCellH).fillAndStroke(fill, '#CBD5E1');
+              const cellStr = cleanPdfText(row[cIdx] || '');
+              drawRichPdfText(cellStr, cellX + 5, yRow + 4, {
+                width: Math.max(colW - 10, 24),
+                fontSize: 9.1,
+                color: isHeader ? '#0F172A' : '#1E293B',
+                bold: isHeader,
+                lineGap: 1.8,
+              });
+            }
+            doc.y = yRow + maxCellH;
+          }
+          doc.y += 4;
+        } else if (blk.kind === 'text') {
+          const lineH = measureRichPdfHeight(blk.text, {
+            width: contentWidth - 10,
+            fontSize: 9.8,
+            bold: true,
+            lineGap: 2,
+          });
+          ensureSpace(Math.min(lineH + 10, 120));
+          drawRichPdfText(blk.text, 56, doc.y, {
+            width: contentWidth - 10,
+            fontSize: 9.8,
+            color: '#0F172A',
+            bold: true,
+            lineGap: 2,
+          });
+          doc.y += 3;
+        }
+      }
+      doc.y += 2;
 
       // Options
       for (const opt of q.options) {
@@ -184,53 +434,210 @@ async function generateFastUnicodePdf(
         const isCorrectInline =
           config.includeAnswers && !config.separateAnswerKey && opt.key === q.correctOption;
 
-        doc.font(pickFont(optLine)).fontSize(9.8);
-        const optH = doc.heightOfString(optLine, { width: contentWidth - 18, lineGap: 2 });
+        const optH = measureRichPdfHeight(optLine, {
+          width: contentWidth - 18,
+          fontSize: 9.8,
+          bold: isCorrectInline,
+          lineGap: 2,
+        });
         ensureSpace(optH + 6);
 
-        doc
-          .fillColor(isCorrectInline ? '#0F766E' : '#334155')
-          .text(optLine, 60, doc.y, { width: contentWidth - 18, lineGap: 2 });
+        drawRichPdfText(optLine, 60, doc.y, {
+          width: contentWidth - 18,
+          fontSize: 9.8,
+          color: isCorrectInline ? '#0F766E' : '#334155',
+          bold: isCorrectInline,
+          lineGap: 2,
+        });
         doc.y += 2.5;
       }
 
       // Inline Answer
       if (config.includeAnswers && !config.separateAnswerKey && q.correctOption) {
-        const ansLine = cleanPdfText(
-          `Answer: (${q.correctOption}) ${q.correctAnswerText || ''}`.trim(),
-        );
-        doc.font(pickFont(ansLine, true)).fontSize(9.8);
-        const ansH = doc.heightOfString(ansLine, { width: contentWidth - 12, lineGap: 2 });
+        const ansLine = cleanPdfText(`Answer: ${q.correctOption}`);
+        const ansH = measureRichPdfHeight(ansLine, {
+          width: contentWidth - 12,
+          fontSize: 9.8,
+          bold: true,
+          lineGap: 2,
+        });
         ensureSpace(ansH + 10);
 
         doc.y += 3;
-        doc
-          .fillColor('#0D9488')
-          .text(ansLine, 46, doc.y, { width: contentWidth, lineGap: 2 });
+        drawRichPdfText(ansLine, 46, doc.y, {
+          width: contentWidth,
+          fontSize: 9.8,
+          color: '#0D9488',
+          bold: true,
+          lineGap: 2,
+        });
       }
 
-      // Inline Explanation box
-      if (config.includeExplanations && !config.separateAnswerKey && q.explanation) {
-        const expText = cleanPdfText(`Explanation: ${q.explanation}`);
-        doc.font(pickFont(expText)).fontSize(9.2);
-        const expH = doc.heightOfString(expText, { width: contentWidth - 20, lineGap: 2.2 });
-        ensureSpace(Math.min(expH + 18, 180));
+      const renderPdfStructuredItems = (
+        parsedExp: ReturnType<typeof parsePointWiseExplanation>,
+        baseLeftX: number,
+      ) => {
+        if (parsedExp.lead) {
+          const leadH = measureRichPdfHeight(parsedExp.lead, {
+            width: pageWidth - 46 - baseLeftX,
+            fontSize: 9.1,
+            lineGap: 2,
+          });
+          ensureSpace(Math.min(leadH + 8, 120));
+          drawRichPdfText(parsedExp.lead, baseLeftX, doc.y, {
+            width: pageWidth - 46 - baseLeftX,
+            fontSize: 9.1,
+            color: '#1E293B',
+            lineGap: 2,
+          });
+          doc.y += 2;
+        }
 
-        const boxTop = doc.y + 4;
-        if (boxTop + expH + 12 <= pageHeight - 58) {
-          doc
-            .roundedRect(46, boxTop, contentWidth, expH + 12, 4)
-            .fillAndStroke('#F8FAFC', '#E2E8F0');
-          doc
-            .fillColor('#334155')
-            .text(expText, 56, boxTop + 6, { width: contentWidth - 20, lineGap: 2.2 });
-          doc.y = boxTop + expH + 16;
-        } else {
+        for (const item of parsedExp.items) {
+          if (item.kind === 'heading') {
+            const headLine = item.text ? `${item.title}: ${item.text}` : `${item.title}:`;
+            const hH = measureRichPdfHeight(headLine, {
+              width: pageWidth - 46 - baseLeftX,
+              fontSize: 9.1,
+              bold: true,
+              lineGap: 2,
+            });
+            ensureSpace(Math.min(hH + 10, 120));
+            doc.y += 2;
+            drawRichPdfText(headLine, baseLeftX, doc.y, {
+              width: pageWidth - 46 - baseLeftX,
+              fontSize: 9.1,
+              color: '#0F766E',
+              bold: true,
+              lineGap: 2,
+            });
+            doc.y += 1.5;
+            continue;
+          }
+
+          if (item.kind === 'table' && item.headers && item.rows && item.headers.length > 0) {
+            const tblLeft = baseLeftX;
+            const tblW = pageWidth - 46 - tblLeft;
+            const colCount = item.headers.length;
+            const colW = tblW / colCount;
+            const allRows = [item.headers, ...item.rows];
+
+            doc.y += 3;
+            for (let rIdx = 0; rIdx < allRows.length; rIdx++) {
+              const row = allRows[rIdx];
+              const isHeader = rIdx === 0;
+              let maxCellH = 16;
+              for (let cIdx = 0; cIdx < colCount; cIdx++) {
+                const cellStr = cleanPdfText(row[cIdx] || '');
+                const ch = measureRichPdfHeight(cellStr, {
+                  width: Math.max(colW - 8, 24),
+                  fontSize: 8.4,
+                  bold: isHeader,
+                  lineGap: 1.5,
+                });
+                if (ch + 8 > maxCellH) maxCellH = ch + 8;
+              }
+              ensureSpace(Math.min(maxCellH + 6, 120));
+              const yRow = doc.y;
+              for (let cIdx = 0; cIdx < colCount; cIdx++) {
+                const cellX = tblLeft + cIdx * colW;
+                const fill = isHeader ? '#E6F4F1' : rIdx % 2 === 1 ? '#FFFFFF' : '#F8FAFC';
+                doc.rect(cellX, yRow, colW, maxCellH).fillAndStroke(fill, '#CBD5E1');
+                const cellStr = cleanPdfText(row[cIdx] || '');
+                drawRichPdfText(cellStr, cellX + 4, yRow + 4, {
+                  width: Math.max(colW - 8, 24),
+                  fontSize: 8.4,
+                  color: isHeader ? '#0F172A' : '#334155',
+                  bold: isHeader,
+                  lineGap: 1.5,
+                });
+              }
+              doc.y = yRow + maxCellH;
+            }
+            doc.y += 4;
+            continue;
+          }
+
+          if (item.kind === 'diagram' && (item.imageDataUrl || item.svg)) {
+            drawPdfDiagram(
+              { svg: item.svg, imageDataUrl: item.imageDataUrl },
+              item.caption || item.text || 'Solution Diagram',
+              baseLeftX,
+            );
+            continue;
+          }
+
+          if (item.kind === 'numbered') {
+            const markerStr = cleanPdfText(item.marker || '1');
+            const markerX = baseLeftX + 10;
+            const textX = baseLeftX + 26;
+            const availW = pageWidth - 46 - textX;
+            const lineH = measureRichPdfHeight(item.text, {
+              width: availW,
+              fontSize: 9.1,
+              lineGap: 2,
+            });
+            ensureSpace(Math.min(lineH + 6, 120));
+            const rowY = doc.y;
+            drawRichPdfText(markerStr, markerX, rowY, {
+              width: 12,
+              fontSize: 9.1,
+              color: '#0F172A',
+              bold: true,
+              align: 'right',
+              lineBreak: false,
+            });
+            drawRichPdfText(item.text, textX, rowY, {
+              width: availW,
+              fontSize: 9.1,
+              color: '#1E293B',
+              lineGap: 2,
+            });
+            doc.y += 2;
+            continue;
+          }
+
+          const prefix =
+            item.kind === 'bullet'
+              ? '• '
+              : item.kind === 'subpoint'
+                ? `${item.marker || '–'} `
+                : '';
+          const leftX = item.kind === 'subpoint' ? baseLeftX + 18 : baseLeftX + 6;
+          const lineText = `${prefix}${item.text}`;
+          const lineH = measureRichPdfHeight(lineText, {
+            width: pageWidth - 46 - leftX,
+            fontSize: 9,
+            lineGap: 2,
+          });
+          ensureSpace(Math.min(lineH + 6, 120));
+          drawRichPdfText(lineText, leftX, doc.y, {
+            width: pageWidth - 46 - leftX,
+            fontSize: 9,
+            color: '#334155',
+            lineGap: 2,
+          });
+          doc.y += 1.5;
+        }
+      };
+
+      // Inline Explanation box (Point-wise formatted)
+      if (config.includeExplanations && !config.separateAnswerKey && q.explanation) {
+        const parsedExp = parsePointWiseExplanation(cleanPdfText(q.explanation));
+        const hasStructuredLines = Boolean(parsedExp.lead) || parsedExp.items.length > 0;
+        if (hasStructuredLines) {
           doc.y += 4;
-          doc
-            .fillColor('#334155')
-            .text(expText, 54, doc.y, { width: contentWidth - 12, lineGap: 2.2 });
-          doc.y += 6;
+          ensureSpace(34);
+          drawRichPdfText('Solution:', 50, doc.y, {
+            width: contentWidth - 8,
+            fontSize: 9.4,
+            color: '#0F172A',
+            bold: true,
+            lineGap: 2,
+          });
+          doc.y += 2;
+          renderPdfStructuredItems(parsedExp, 54);
+          doc.y += 4;
         }
       }
 
@@ -247,36 +654,222 @@ async function generateFastUnicodePdf(
       }
     });
 
-    // Optional Separate Answer Key Section
+    // Optional Separate Answer Key + Point-wise Discussion Section (Exam Book Mode)
     if (config.separateAnswerKey) {
       doc.addPage();
       doc.rect(46, 54, contentWidth, 3).fill('#0D9488');
       doc.y = 66;
-      doc
-        .font(pickFont('Answer Key', true))
-        .fontSize(14)
-        .fillColor('#0F172A')
-        .text('Answer Key', 46, doc.y, { width: contentWidth });
-      doc.y += 10;
-
-      items.forEach((q, i) => {
-        const num = getDisplayNum(q, i, config.numberingMode);
-        const line = cleanPdfText(`${num}. (${q.correctOption}) ${q.correctAnswerText || ''}`.trim());
-        doc.font(pickFont(line, true)).fontSize(10);
-        const lineH = doc.heightOfString(line, { width: contentWidth, lineGap: 2 });
-        ensureSpace(lineH + 14);
-
-        doc.fillColor('#0F172A').text(line, 46, doc.y, { width: contentWidth, lineGap: 2 });
-
-        if (config.includeExplanations && q.explanation) {
-          const exp = cleanPdfText(q.explanation);
-          doc.font(pickFont(exp)).fontSize(9);
-          const expH = doc.heightOfString(exp, { width: contentWidth - 14, lineGap: 2 });
-          ensureSpace(Math.min(expH + 10, 120));
-          doc.fillColor('#475569').text(exp, 60, doc.y + 2, { width: contentWidth - 14, lineGap: 2 });
-        }
-        doc.y += 6;
+      drawRichPdfText('ANSWER KEY', 46, doc.y, {
+        width: contentWidth,
+        fontSize: 14,
+        color: '#0F172A',
+        bold: true,
+        align: 'center',
       });
+      doc.y += 12;
+
+      // Compact 5-column bordered Answer Key table (like competitive exam booklets)
+      const cols = 5;
+      const colW = contentWidth / cols;
+      const rowH = 22;
+      const totalRows = Math.ceil(items.length / cols);
+
+      for (let r = 0; r < totalRows; r++) {
+        ensureSpace(rowH + 6);
+        const yTop = doc.y;
+        for (let c = 0; c < cols; c++) {
+          const idx = r * cols + c;
+          const cellX = 46 + c * colW;
+          doc
+            .rect(cellX, yTop, colW, rowH)
+            .fillAndStroke(r % 2 === 0 ? '#F8FAFC' : '#FFFFFF', '#CBD5E1');
+          if (idx < items.length) {
+            const q = items[idx];
+            const num = getDisplayNum(q, idx, config.numberingMode);
+            const cellText = cleanPdfText(`${num}. ${q.correctOption || '-'}`);
+            drawRichPdfText(cellText, cellX + 4, yTop + 6, {
+              width: colW - 8,
+              fontSize: 9.5,
+              color: '#0F172A',
+              bold: true,
+              align: 'center',
+              lineBreak: false,
+            });
+          }
+        }
+        doc.y = yTop + rowH;
+      }
+
+      if (config.includeExplanations && items.some((q) => Boolean(q.explanation?.trim()))) {
+        doc.addPage();
+        doc.rect(46, 54, contentWidth, 3).fill('#0D9488');
+        doc.y = 66;
+        drawRichPdfText('DISCUSSION (Point-wise Solutions)', 46, doc.y, {
+          width: contentWidth,
+          fontSize: 14,
+          color: '#0F172A',
+          bold: true,
+          align: 'center',
+        });
+        doc.y += 12;
+
+        items.forEach((q, i) => {
+          const num = getDisplayNum(q, i, config.numberingMode);
+          const parsedExp = parsePointWiseExplanation(cleanPdfText(q.explanation || ''));
+          const leadSuffix = parsedExp.lead || cleanPdfText(q.correctAnswerText || '');
+          const headerLine = cleanPdfText(`${num}. ${q.correctOption || '-'} ${leadSuffix}`.trim());
+
+          const headerH = measureRichPdfHeight(headerLine, {
+            width: contentWidth,
+            fontSize: 9.8,
+            bold: true,
+            lineGap: 2,
+          });
+          ensureSpace(Math.min(headerH + 28, 130));
+
+          drawRichPdfText(headerLine, 46, doc.y, {
+            width: contentWidth,
+            fontSize: 9.8,
+            color: '#0F172A',
+            bold: true,
+            lineGap: 2,
+          });
+          doc.y += 3;
+
+          for (const item of parsedExp.items) {
+            if (item.kind === 'heading') {
+              const headLine = item.text ? `${item.title}: ${item.text}` : `${item.title}:`;
+              const hH = measureRichPdfHeight(headLine, {
+                width: contentWidth - 8,
+                fontSize: 9.1,
+                bold: true,
+                lineGap: 2,
+              });
+              ensureSpace(Math.min(hH + 8, 120));
+              doc.y += 2;
+              drawRichPdfText(headLine, 52, doc.y, {
+                width: contentWidth - 8,
+                fontSize: 9.1,
+                color: '#0F766E',
+                bold: true,
+                lineGap: 2,
+              });
+              doc.y += 1.5;
+              continue;
+            }
+            if (item.kind === 'table' && item.headers && item.rows && item.headers.length > 0) {
+              const tblLeft = 52;
+              const tblW = contentWidth - 8;
+              const colCount = item.headers.length;
+              const colW = tblW / colCount;
+              const allRows = [item.headers, ...item.rows];
+              doc.y += 3;
+              for (let rIdx = 0; rIdx < allRows.length; rIdx++) {
+                const row = allRows[rIdx];
+                const isHeader = rIdx === 0;
+                let maxCellH = 16;
+                for (let cIdx = 0; cIdx < colCount; cIdx++) {
+                  const cellStr = cleanPdfText(row[cIdx] || '');
+                  const ch = measureRichPdfHeight(cellStr, {
+                    width: Math.max(colW - 8, 24),
+                    fontSize: 8.4,
+                    bold: isHeader,
+                    lineGap: 1.5,
+                  });
+                  if (ch + 8 > maxCellH) maxCellH = ch + 8;
+                }
+                ensureSpace(Math.min(maxCellH + 6, 120));
+                const yRow = doc.y;
+                for (let cIdx = 0; cIdx < colCount; cIdx++) {
+                  const cellX = tblLeft + cIdx * colW;
+                  const fill = isHeader ? '#E6F4F1' : rIdx % 2 === 1 ? '#FFFFFF' : '#F8FAFC';
+                  doc.rect(cellX, yRow, colW, maxCellH).fillAndStroke(fill, '#CBD5E1');
+                  const cellStr = cleanPdfText(row[cIdx] || '');
+                  drawRichPdfText(cellStr, cellX + 4, yRow + 4, {
+                    width: Math.max(colW - 8, 24),
+                    fontSize: 8.4,
+                    color: isHeader ? '#0F172A' : '#334155',
+                    bold: isHeader,
+                    lineGap: 1.5,
+                  });
+                }
+                doc.y = yRow + maxCellH;
+              }
+              doc.y += 4;
+              continue;
+            }
+            if (item.kind === 'diagram' && (item.imageDataUrl || item.svg)) {
+              drawPdfDiagram(
+                { svg: item.svg, imageDataUrl: item.imageDataUrl },
+                item.caption || item.text || 'Solution Diagram',
+                52,
+              );
+              continue;
+            }
+            if (item.kind === 'numbered') {
+              const markerStr = cleanPdfText(item.marker || '1');
+              const markerX = 62;
+              const textX = 78;
+              const availW = pageWidth - 46 - textX;
+              const bH = measureRichPdfHeight(item.text, {
+                width: availW,
+                fontSize: 9.1,
+                lineGap: 2,
+              });
+              ensureSpace(Math.min(bH + 6, 120));
+              const rowY = doc.y;
+              drawRichPdfText(markerStr, markerX, rowY, {
+                width: 12,
+                fontSize: 9.1,
+                color: '#0F172A',
+                bold: true,
+                align: 'right',
+                lineBreak: false,
+              });
+              drawRichPdfText(item.text, textX, rowY, {
+                width: availW,
+                fontSize: 9.1,
+                color: '#1E293B',
+                lineGap: 2,
+              });
+              doc.y += 2;
+              continue;
+            }
+            const prefix =
+              item.kind === 'bullet'
+                ? '• '
+                : item.kind === 'subpoint'
+                  ? `${item.marker || '–'} `
+                  : '';
+            const leftX = item.kind === 'subpoint' ? 70 : 58;
+            const bulletText = `${prefix}${item.text}`;
+            const bH = measureRichPdfHeight(bulletText, {
+              width: pageWidth - 46 - leftX,
+              fontSize: 9,
+              lineGap: 2,
+            });
+            ensureSpace(Math.min(bH + 6, 120));
+            drawRichPdfText(bulletText, leftX, doc.y, {
+              width: pageWidth - 46 - leftX,
+              fontSize: 9,
+              color: '#334155',
+              lineGap: 2,
+            });
+            doc.y += 1.5;
+          }
+
+          doc.y += 5;
+          if (doc.y < pageHeight - 66 && i < items.length - 1) {
+            doc
+              .moveTo(46, doc.y)
+              .lineTo(pageWidth - 46, doc.y)
+              .lineWidth(0.35)
+              .strokeColor('#E2E8F0')
+              .stroke();
+            doc.y += 7;
+          }
+        });
+      }
     }
 
     // Apply running header, watermark, footer, and page numbers across all buffered pages
@@ -292,18 +885,21 @@ async function generateFastUnicodePdf(
       doc.page.margins = { top: 0, bottom: 0, left: 0, right: 0 };
 
       if (headerStr) {
-        doc
-          .font(pickFont(headerStr))
-          .fontSize(8.5)
-          .fillColor('#64748B')
-          .text(headerStr, 46, 24, { width: contentWidth * 0.68, lineBreak: false });
+        drawRichPdfText(headerStr, 46, 24, {
+          width: contentWidth * 0.68,
+          fontSize: 8.5,
+          color: '#64748B',
+          lineBreak: false,
+        });
       }
       if (watermarkStr) {
-        doc
-          .font(pickFont(watermarkStr))
-          .fontSize(8.5)
-          .fillColor('#94A3B8')
-          .text(watermarkStr, 46, 24, { width: contentWidth, align: 'right', lineBreak: false });
+        drawRichPdfText(watermarkStr, 46, 24, {
+          width: contentWidth,
+          fontSize: 8.5,
+          color: '#94A3B8',
+          align: 'right',
+          lineBreak: false,
+        });
       }
 
       doc
@@ -314,23 +910,22 @@ async function generateFastUnicodePdf(
         .stroke();
 
       if (footerStr) {
-        doc
-          .font(pickFont(footerStr))
-          .fontSize(8.5)
-          .fillColor('#64748B')
-          .text(footerStr, 46, pageHeight - 31, { width: contentWidth * 0.72, lineBreak: false });
+        drawRichPdfText(footerStr, 46, pageHeight - 31, {
+          width: contentWidth * 0.72,
+          fontSize: 8.5,
+          color: '#64748B',
+          lineBreak: false,
+        });
       }
       if (config.showPageNumbers) {
         const pageLabel = `Page ${p + 1} of ${totalPages}`;
-        doc
-          .font(pickFont(pageLabel))
-          .fontSize(8.5)
-          .fillColor('#64748B')
-          .text(pageLabel, 46, pageHeight - 31, {
-            width: contentWidth,
-            align: 'right',
-            lineBreak: false,
-          });
+        drawRichPdfText(pageLabel, 46, pageHeight - 31, {
+          width: contentWidth,
+          fontSize: 8.5,
+          color: '#64748B',
+          align: 'right',
+          lineBreak: false,
+        });
       }
       doc.page.margins = savedMargins;
     }
@@ -340,29 +935,46 @@ async function generateFastUnicodePdf(
 }
 
 export async function generateExportFile(
-  items: ExportQuestionItem[],
+  rawItems: ExportQuestionItem[],
   config: ExportConfig,
 ): Promise<{ buffer: Buffer; mimeType: string; extension: string }> {
+  // Clean raw/bare LaTeX (\text{kg}\cdot\text{m}^2, 30^\circ, 11.2\text{ km/s}) into crisp Unicode across ALL formats
+  const items: ExportQuestionItem[] = rawItems.map((q) => ({
+    ...q,
+    questionText: cleanMathForDocumentExport(q.questionText),
+    options: q.options.map((o) => ({ ...o, text: cleanMathForDocumentExport(o.text) })),
+    correctAnswerText: cleanMathForDocumentExport(q.correctAnswerText),
+    explanation: cleanMathForDocumentExport(q.explanation),
+  }));
+
   if (config.format === 'json') {
     const payload = {
       title: config.title,
       header: config.headerText,
       exportedAt: new Date().toISOString(),
       totalQuestions: items.length,
-      questions: items.map((q, i) => ({
-        number: getDisplayNum(q, i, config.numberingMode),
-        question: q.questionText,
-        options: q.options,
-        ...(config.includeAnswers || config.separateAnswerKey
-          ? { correctOption: q.correctOption, correctAnswer: q.correctAnswerText }
-          : {}),
-        ...(config.includeExplanations ? { explanation: q.explanation } : {}),
-        subject: q.subject,
-        topic: q.topic,
-        difficulty: q.difficulty,
-        language: q.language,
-        reviewStatus: q.reviewStatus,
-      })),
+      questions: items.map((q, i) => {
+        const extracted = extractDiagramsFromExplanation(q.explanation || '');
+        return {
+          number: getDisplayNum(q, i, config.numberingMode),
+          question: q.questionText,
+          options: q.options,
+          ...(config.includeAnswers || config.separateAnswerKey
+            ? { correctOption: q.correctOption, correctAnswer: q.correctAnswerText }
+            : {}),
+          ...(config.includeExplanations
+            ? {
+                explanation: extracted.textOnly,
+                ...(extracted.diagrams.length > 0 ? { diagrams: extracted.diagrams } : {}),
+              }
+            : {}),
+          subject: q.subject,
+          topic: q.topic,
+          difficulty: q.difficulty,
+          language: q.language,
+          reviewStatus: q.reviewStatus,
+        };
+      }),
     };
     return {
       buffer: Buffer.from(JSON.stringify(payload, null, 2), 'utf8'),
@@ -399,7 +1011,7 @@ export async function generateExportFile(
         ...(config.includeAnswers || config.separateAnswerKey
           ? [q.correctOption, q.correctAnswerText]
           : []),
-        ...(config.includeExplanations ? [q.explanation] : []),
+        ...(config.includeExplanations ? [formatExplanationForSpreadsheet(q.explanation)] : []),
         q.subject,
         q.topic,
         q.difficulty,
@@ -464,7 +1076,7 @@ export async function generateExportFile(
         ...(includeInlineAnswers
           ? { correctOption: q.correctOption, correctAnswer: q.correctAnswerText }
           : {}),
-        ...(includeInlineExplanations ? { explanation: q.explanation } : {}),
+        ...(includeInlineExplanations ? { explanation: formatExplanationForSpreadsheet(q.explanation) } : {}),
         subject: q.subject,
         difficulty: q.difficulty,
         language: q.language,
@@ -488,7 +1100,7 @@ export async function generateExportFile(
           number: getDisplayNum(q, i, config.numberingMode),
           correctOption: q.correctOption,
           correctAnswer: q.correctAnswerText,
-          ...(config.includeExplanations ? { explanation: q.explanation } : {}),
+          ...(config.includeExplanations ? { explanation: formatExplanationForSpreadsheet(q.explanation) } : {}),
         });
       });
     }
@@ -513,27 +1125,56 @@ export async function generateExportFile(
       for (const opt of q.options) {
         lines.push(`(${opt.key}) ${opt.text}`);
       }
-      if (config.includeAnswers && !config.separateAnswerKey) {
+      if (config.includeAnswers && !config.separateAnswerKey && q.correctOption) {
         lines.push('');
-        lines.push(`Correct Answer: (${q.correctOption}) ${q.correctAnswerText}`);
+        lines.push(`Answer: ${q.correctOption}`);
       }
       if (config.includeExplanations && !config.separateAnswerKey && q.explanation) {
         lines.push('');
-        lines.push('Explanation:');
-        lines.push(q.explanation);
+        lines.push('Solution:');
+        lines.push(...formatExplanationPlainLines(q.explanation, ''));
       }
       lines.push('', '-'.repeat(40), '');
     });
 
     if (config.separateAnswerKey) {
       lines.push('', 'ANSWER KEY', '='.repeat(40), '');
-      items.forEach((q, i) => {
-        const num = getDisplayNum(q, i, config.numberingMode);
-        lines.push(`${num}. (${q.correctOption}) ${q.correctAnswerText}`);
-        if (config.includeExplanations && q.explanation) {
-          lines.push(`   Explanation: ${q.explanation}`);
-        }
-      });
+      for (let i = 0; i < items.length; i += 5) {
+        const row = items
+          .slice(i, i + 5)
+          .map((q, offset) => `${getDisplayNum(q, i + offset, config.numberingMode)}. ${q.correctOption}`)
+          .join('   |   ');
+        lines.push(row);
+      }
+
+      if (config.includeExplanations && items.some((q) => Boolean(q.explanation?.trim()))) {
+        lines.push('', 'DISCUSSION (Point-wise Solutions)', '='.repeat(40), '');
+        items.forEach((q, i) => {
+          const num = getDisplayNum(q, i, config.numberingMode);
+          const parsedExp = parsePointWiseExplanation(q.explanation || '');
+          const lead = parsedExp.lead || q.correctAnswerText || '';
+          lines.push(`${num}. ${q.correctOption} ${lead}`.trim());
+          for (const item of parsedExp.items) {
+            if (item.kind === 'heading') {
+              lines.push(`  ${item.title}:${item.text ? ` ${item.text}` : ''}`);
+            } else if (item.kind === 'diagram') {
+              lines.push(`  [चित्र / Diagram: ${item.caption || item.text || 'Solution Diagram'}]`);
+            } else if (item.kind === 'table' && item.headers && item.rows) {
+              lines.push(`  | ${item.headers.join(' | ')} |`);
+              for (const row of item.rows) lines.push(`  | ${row.join(' | ')} |`);
+            } else if (item.kind === 'bullet') {
+              lines.push(`  • ${item.text}`);
+            } else if (item.kind === 'numbered') {
+              lines.push(`  ${item.marker || '1'} ${item.text}`);
+            } else if (item.kind === 'subpoint') {
+              lines.push(`    ${item.marker || '–'} ${item.text}`);
+            } else {
+              lines.push(`  ${item.text}`);
+            }
+          }
+          lines.push('');
+        });
+      }
     }
 
     if (config.footerText) lines.push('', config.footerText);
@@ -555,24 +1196,44 @@ export async function generateExportFile(
       for (const opt of q.options) {
         lines.push(`- **(${opt.key})** ${opt.text}`);
       }
-      if (config.includeAnswers && !config.separateAnswerKey) {
-        lines.push('', `**Correct Answer:** (${q.correctOption}) ${q.correctAnswerText}`);
+      if (config.includeAnswers && !config.separateAnswerKey && q.correctOption) {
+        lines.push('', `**Answer:** ${q.correctOption}`);
       }
       if (config.includeExplanations && !config.separateAnswerKey && q.explanation) {
-        lines.push('', `**Explanation:** ${q.explanation}`);
+        lines.push('', '**Solution:**');
+        lines.push(...formatExplanationMarkdownLines(q.explanation, ''));
       }
       lines.push('', '---', '');
     });
 
     if (config.separateAnswerKey) {
-      lines.push('## Answer Key', '');
-      items.forEach((q, i) => {
-        const num = getDisplayNum(q, i, config.numberingMode);
-        lines.push(`- **${num}.** (${q.correctOption}) ${q.correctAnswerText}`);
-        if (config.includeExplanations && q.explanation) {
-          lines.push(`  - ${q.explanation}`);
+      lines.push('## ANSWER KEY', '');
+      lines.push('| Q | Ans | Q | Ans | Q | Ans | Q | Ans | Q | Ans |');
+      lines.push('|---|---|---|---|---|---|---|---|---|---|');
+      for (let i = 0; i < items.length; i += 5) {
+        const cells: string[] = [];
+        for (let c = 0; c < 5; c++) {
+          const item = items[i + c];
+          if (item) {
+            cells.push(getDisplayNum(item, i + c, config.numberingMode), `**${item.correctOption}**`);
+          } else {
+            cells.push('', '');
+          }
         }
-      });
+        lines.push(`| ${cells.join(' | ')} |`);
+      }
+
+      if (config.includeExplanations && items.some((q) => Boolean(q.explanation?.trim()))) {
+        lines.push('', '## DISCUSSION (Point-wise Solutions)', '');
+        items.forEach((q, i) => {
+          const num = getDisplayNum(q, i, config.numberingMode);
+          const parsedExp = parsePointWiseExplanation(q.explanation || '');
+          const lead = parsedExp.lead || q.correctAnswerText || '';
+          lines.push(`**${num}. ${q.correctOption}** ${lead}`.trim());
+          lines.push(...formatExplanationMarkdownLines(q.explanation || '', '').filter((l) => l !== parsedExp.lead));
+          lines.push('');
+        });
+      }
     }
 
     if (config.footerText) lines.push('', `*${config.footerText}*`);
@@ -584,6 +1245,84 @@ export async function generateExportFile(
   }
 
   if (config.format === 'html') {
+    const renderExplanationHtml = (rawExp: string, omitLead = false): string => {
+      const parsed = parsePointWiseExplanation(rawExp);
+      const chunks: string[] = [];
+      if (parsed.lead && !omitLead) {
+        chunks.push(`<p class="exp-lead">${escapeHtml(parsed.lead)}</p>`);
+      }
+
+      let bulletBuffer: string[] = [];
+      const flushBullets = () => {
+        if (bulletBuffer.length > 0) {
+          chunks.push(`<ul class="exp-points">${bulletBuffer.join('')}</ul>`);
+          bulletBuffer = [];
+        }
+      };
+
+      for (const it of parsed.items) {
+        if (it.kind === 'heading') {
+          flushBullets();
+          chunks.push(
+            `<p class="exp-heading"><strong>${escapeHtml(it.title || '')}:</strong>${it.text ? ` ${escapeHtml(it.text)}` : ''}</p>`,
+          );
+        } else if (it.kind === 'table' && it.headers && it.rows) {
+          flushBullets();
+          const thead = `<thead><tr>${it.headers.map((h) => `<th>${escapeHtml(h)}</th>`).join('')}</tr></thead>`;
+          const tbody = `<tbody>${it.rows.map((r) => `<tr>${r.map((c) => `<td>${escapeHtml(c)}</td>`).join('')}</tr>`).join('')}</tbody>`;
+          chunks.push(`<table class="exp-table">${thead}${tbody}</table>`);
+        } else if (it.kind === 'diagram' && (it.imageDataUrl || it.svg)) {
+          flushBullets();
+          const mediaHtml = it.imageDataUrl
+            ? `<img src="${escapeHtml(it.imageDataUrl)}" alt="${escapeHtml(it.caption || it.text || 'Solution Illustration')}" />`
+            : it.svg || '';
+          chunks.push(
+            `<figure class="exp-diagram">${mediaHtml}<figcaption>चित्र / Figure: ${escapeHtml(it.caption || it.text || 'Solution Diagram')}</figcaption></figure>`,
+          );
+        } else if (it.kind === 'numbered') {
+          bulletBuffer.push(
+            `<li class="numbered-point"><strong class="num-marker">${escapeHtml(it.marker || '')}</strong><span>${escapeHtml(it.text)}</span></li>`,
+          );
+        } else if (it.kind === 'subpoint') {
+          bulletBuffer.push(
+            `<li class="subpoint"><strong>${escapeHtml(it.marker || '–')}</strong> ${escapeHtml(it.text)}</li>`,
+          );
+        } else if (it.kind === 'step') {
+          bulletBuffer.push(`<li class="step">${escapeHtml(it.text)}</li>`);
+        } else {
+          bulletBuffer.push(`<li>${escapeHtml(it.text)}</li>`);
+        }
+      }
+      flushBullets();
+      return chunks.join('');
+    };
+
+    const renderStemHtml = (num: string, rawText: string): string => {
+      const blocks = parseQuestionStemBlocks(rawText);
+      if (blocks.length === 0) return `<h3>${escapeHtml(num)}.</h3>`;
+      const parts: string[] = [];
+      let numbered = false;
+      for (const blk of blocks) {
+        if (blk.kind === 'text') {
+          if (!numbered) {
+            parts.push(`<h3>${escapeHtml(num)}. ${escapeHtml(blk.text)}</h3>`);
+            numbered = true;
+          } else {
+            parts.push(`<p class="stem-line">${escapeHtml(blk.text)}</p>`);
+          }
+        } else {
+          if (!numbered) {
+            parts.push(`<h3>${escapeHtml(num)}.</h3>`);
+            numbered = true;
+          }
+          const thead = `<thead><tr>${blk.headers.map((h) => `<th>${escapeHtml(h)}</th>`).join('')}</tr></thead>`;
+          const tbody = `<tbody>${blk.rows.map((r) => `<tr>${r.map((c) => `<td>${escapeHtml(c)}</td>`).join('')}</tr>`).join('')}</tbody>`;
+          parts.push(`<table class="exp-table stem-table">${thead}${tbody}</table>`);
+        }
+      }
+      return parts.join('');
+    };
+
     const bodyQuestions = items
       .map((q, i) => {
         const num = getDisplayNum(q, i, config.numberingMode);
@@ -591,29 +1330,38 @@ export async function generateExportFile(
           .map((o) => `<li><strong>(${escapeHtml(o.key)})</strong> ${escapeHtml(o.text)}</li>`)
           .join('');
         const ansHtml =
-          config.includeAnswers && !config.separateAnswerKey
-            ? `<p class="answer"><strong>Correct Answer:</strong> (${escapeHtml(q.correctOption)}) ${escapeHtml(q.correctAnswerText)}</p>`
+          config.includeAnswers && !config.separateAnswerKey && q.correctOption
+            ? `<p class="answer"><strong>Answer:</strong> ${escapeHtml(q.correctOption)}</p>`
             : '';
         const expHtml =
           config.includeExplanations && !config.separateAnswerKey && q.explanation
-            ? `<div class="explanation"><strong>Explanation:</strong> ${escapeHtml(q.explanation)}</div>`
+            ? `<div class="explanation"><div class="exp-title">Solution:</div>${renderExplanationHtml(q.explanation)}</div>`
             : '';
-        return `<article class="mcq"><h3>${escapeHtml(num)}. ${escapeHtml(q.questionText)}</h3><ul>${optsHtml}</ul>${ansHtml}${expHtml}</article>`;
+        return `<article class="mcq">${renderStemHtml(num, q.questionText)}<ul class="options">${optsHtml}</ul>${ansHtml}${expHtml}</article>`;
       })
       .join('');
 
-    const keySection = config.separateAnswerKey
-      ? `<section class="answer-key"><h2>Answer Key</h2><ol>${items
-          .map(
-            (q, i) =>
-              `<li><strong>#${escapeHtml(getDisplayNum(q, i, config.numberingMode))}:</strong> (${escapeHtml(q.correctOption)}) ${escapeHtml(q.correctAnswerText)}${
-                config.includeExplanations && q.explanation
-                  ? `<p>${escapeHtml(q.explanation)}</p>`
-                  : ''
-              }</li>`,
-          )
-          .join('')}</ol></section>`
-      : '';
+    let keySection = '';
+    if (config.separateAnswerKey) {
+      const gridCells = items
+        .map(
+          (q, i) =>
+            `<div class="key-cell"><strong>${escapeHtml(getDisplayNum(q, i, config.numberingMode))}.</strong> ${escapeHtml(q.correctOption)}</div>`,
+        )
+        .join('');
+      const discussionHtml =
+        config.includeExplanations && items.some((q) => Boolean(q.explanation?.trim()))
+          ? `<section class="discussion"><h2>DISCUSSION (Point-wise Solutions)</h2>${items
+              .map((q, i) => {
+                const num = getDisplayNum(q, i, config.numberingMode);
+                const parsed = parsePointWiseExplanation(q.explanation || '');
+                const lead = parsed.lead || q.correctAnswerText || '';
+                return `<div class="disc-item"><p class="disc-head"><strong>${escapeHtml(num)}. ${escapeHtml(q.correctOption)}</strong> ${escapeHtml(lead)}</p>${renderExplanationHtml(q.explanation || '', true)}</div>`;
+              })
+              .join('')}</section>`
+          : '';
+      keySection = `<section class="answer-key"><h2>ANSWER KEY</h2><div class="key-grid">${gridCells}</div></section>${discussionHtml}`;
+    }
 
     const html = `<!doctype html>
 <html lang="en">
@@ -625,12 +1373,34 @@ export async function generateExportFile(
   body { font-family: 'Plus Jakarta Sans', 'Noto Sans Devanagari', sans-serif; color: #0f172a; max-width: 820px; margin: 40px auto; padding: 0 24px; line-height: 1.65; }
   header { border-bottom: 2px solid #0d9488; padding-bottom: 12px; margin-bottom: 28px; display: flex; justify-content: space-between; align-items: baseline; }
   h1 { margin: 0; font-size: 22px; }
+  h2 { font-size: 17px; text-align: center; border-bottom: 2px solid #0d9488; padding-bottom: 6px; margin: 32px 0 16px; }
   .header-note { font-size: 12px; color: #475569; }
   .mcq { margin-bottom: 24px; padding-bottom: 18px; border-bottom: 1px solid #e2e8f0; }
-  .mcq h3 { font-size: 16px; margin: 0 0 10px; }
-  ul { list-style: none; padding: 0; margin: 0 0 10px; display: grid; grid-template-columns: 1fr 1fr; gap: 6px 24px; }
-  .answer { color: #0f766e; margin: 8px 0 4px; font-size: 14px; }
-  .explanation { background: #f8fafc; border: 1px solid #e2e8f0; padding: 10px 14px; border-radius: 6px; font-size: 14px; color: #334155; }
+  .mcq h3 { font-size: 16px; margin: 0 0 10px; white-space: pre-line; }
+  ul.options { list-style: none; padding: 0; margin: 0 0 10px; display: grid; grid-template-columns: 1fr 1fr; gap: 6px 24px; }
+  .answer { color: #0f766e; margin: 8px 0 6px; font-size: 14px; }
+  .explanation { background: #f8fafc; border-left: 3px solid #0d9488; border-top: 1px solid #e2e8f0; border-right: 1px solid #e2e8f0; border-bottom: 1px solid #e2e8f0; padding: 10px 14px; border-radius: 6px; font-size: 14px; color: #334155; }
+  .exp-title { font-weight: 700; color: #0f172a; margin-bottom: 4px; font-size: 13px; }
+  .exp-lead { margin: 0 0 6px; color: #0f172a; }
+  .exp-heading { margin: 8px 0 4px; color: #1e293b; }
+  .exp-heading strong { color: #0f766e; }
+  ul.exp-points { margin: 4px 0 6px; padding-left: 20px; list-style: disc; }
+  ul.exp-points li { margin-bottom: 4px; }
+  ul.exp-points li.subpoint { list-style: none; margin-left: 14px; }
+  ul.exp-points li.numbered-point { list-style: none; margin-left: 6px; display: flex; align-items: flex-start; gap: 8px; }
+  ul.exp-points li.numbered-point .num-marker { color: #0f172a; min-width: 16px; text-align: right; flex-shrink: 0; }
+  ul.exp-points li.step { list-style: none; font-family: inherit; }
+  table.exp-table { width: 100%; border-collapse: collapse; margin: 8px 0 10px; font-size: 13px; }
+  table.exp-table th, table.exp-table td { border: 1px solid #cbd5e1; padding: 6px 10px; text-align: left; }
+  table.exp-table th { background: #e6f4f1; color: #0f172a; font-weight: 700; }
+  table.exp-table tr:nth-child(even) td { background: #f8fafc; }
+  figure.exp-diagram { margin: 10px 0 12px; padding: 10px; background: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; text-align: center; }
+  figure.exp-diagram svg, figure.exp-diagram img { max-width: 100%; max-height: 360px; height: auto; display: block; margin: 0 auto; border-radius: 6px; }
+  figure.exp-diagram figcaption { margin-top: 6px; font-size: 12px; color: #475569; font-style: italic; }
+  .key-grid { display: grid; grid-template-columns: repeat(5, 1fr); border: 1px solid #cbd5e1; }
+  .key-cell { border: 1px solid #cbd5e1; padding: 6px 8px; text-align: center; font-size: 13px; }
+  .disc-item { padding: 10px 0; border-bottom: 1px solid #e2e8f0; font-size: 14px; }
+  .disc-head { margin: 0 0 6px; color: #0f172a; }
   footer { margin-top: 40px; padding-top: 12px; border-top: 1px solid #e2e8f0; font-size: 12px; color: #64748b; text-align: center; }
 </style>
 </head>
@@ -652,105 +1422,591 @@ export async function generateExportFile(
   }
 
   if (config.format === 'docx') {
-    const children: Paragraph[] = [];
-    if (config.headerText) {
-      children.push(
-        new Paragraph({
-          children: [new TextRun({ text: config.headerText, color: '475569', size: 20 })],
-          spacing: { after: 120 },
-        }),
+    // Splits every text string into script-homogeneous Word runs with native superScript/subScript
+    // so mixed Hindi + kg·m², 10⁻³, H₂O, 30° NEVER render as missing-glyph square boxes (□) in Word/Docs.
+    const makeRuns = (
+      text: string,
+      opts?: { bold?: boolean; italics?: boolean; color?: string; size?: number },
+    ): TextRun[] => {
+      const segments = splitTextForWordRuns(text);
+      if (segments.length === 0) return [];
+      return segments.map(
+        (seg) =>
+          new TextRun({
+            text: seg.text,
+            font: seg.script === 'deva' ? 'Noto Sans Devanagari' : 'Calibri',
+            bold: opts?.bold,
+            italics: opts?.italics,
+            color: opts?.color,
+            size: opts?.size ?? 22,
+            ...(seg.superScript ? { superScript: true } : {}),
+            ...(seg.subScript ? { subScript: true } : {}),
+          }),
       );
-    }
+    };
+
+    const buildPointWiseParagraphs = (
+      rawExplanation: string,
+      opts: { shaded?: boolean; omitLead?: boolean } = {},
+    ): Array<Paragraph | Table> => {
+      const cleaned = cleanPdfText(rawExplanation);
+      const parsed = parsePointWiseExplanation(cleaned);
+      const out: Array<Paragraph | Table> = [];
+
+      const boxStyle = opts.shaded
+        ? {
+            shading: { type: ShadingType.CLEAR, color: 'auto', fill: 'F8FAFC' },
+            border: {
+              left: { style: BorderStyle.SINGLE, size: 12, color: '0D9488', space: 8 },
+            },
+          }
+        : {};
+
+      if (parsed.lead && !opts.omitLead) {
+        out.push(
+          new Paragraph({
+            ...boxStyle,
+            children: makeRuns(parsed.lead, { size: 21, color: '1E293B' }),
+            indent: { left: opts.shaded ? 160 : 220 },
+            spacing: { before: 40, after: 70, line: 276 },
+          }),
+        );
+      }
+
+      for (const item of parsed.items) {
+        if (item.kind === 'heading') {
+          const runs: TextRun[] = [
+            ...makeRuns(`${item.title || ''}:`, { bold: true, color: '0F766E', size: 21 }),
+          ];
+          if (item.text) {
+            runs.push(...makeRuns(` ${item.text}`, { size: 20, color: '1E293B' }));
+          }
+          out.push(
+            new Paragraph({
+              ...boxStyle,
+              children: runs,
+              indent: { left: opts.shaded ? 160 : 200 },
+              keepNext: !item.text,
+              spacing: { before: 95, after: 45, line: 276 },
+            }),
+          );
+        } else if (item.kind === 'table' && item.headers && item.rows && item.headers.length > 0) {
+          const colPct = Math.floor(100 / item.headers.length);
+          const headerRow = new TableRow({
+            tableHeader: true,
+            children: item.headers.map(
+              (h) =>
+                new TableCell({
+                  width: { size: colPct, type: WidthType.PERCENTAGE },
+                  shading: { type: ShadingType.CLEAR, color: 'auto', fill: 'E6F4F1' },
+                  margins: { top: 70, bottom: 70, left: 100, right: 100 },
+                  children: [
+                    new Paragraph({
+                      children: makeRuns(h, { bold: true, size: 19, color: '0F172A' }),
+                    }),
+                  ],
+                }),
+            ),
+          });
+          const bodyRows = item.rows.map(
+            (row, rIdx) =>
+              new TableRow({
+                children: row.map(
+                  (cell) =>
+                    new TableCell({
+                      width: { size: colPct, type: WidthType.PERCENTAGE },
+                      shading: {
+                        type: ShadingType.CLEAR,
+                        color: 'auto',
+                        fill: rIdx % 2 === 1 ? 'F8FAFC' : 'FFFFFF',
+                      },
+                      margins: { top: 60, bottom: 60, left: 100, right: 100 },
+                      children: [
+                        new Paragraph({
+                          children: makeRuns(cell, { size: 19, color: '334155' }),
+                        }),
+                      ],
+                    }),
+                ),
+              }),
+          );
+          out.push(
+            new Table({
+              width: { size: 100, type: WidthType.PERCENTAGE },
+              borders: {
+                top: { style: BorderStyle.SINGLE, size: 4, color: '94A3B8' },
+                bottom: { style: BorderStyle.SINGLE, size: 4, color: '94A3B8' },
+                left: { style: BorderStyle.SINGLE, size: 4, color: '94A3B8' },
+                right: { style: BorderStyle.SINGLE, size: 4, color: '94A3B8' },
+                insideHorizontal: { style: BorderStyle.SINGLE, size: 4, color: 'CBD5E1' },
+                insideVertical: { style: BorderStyle.SINGLE, size: 4, color: 'CBD5E1' },
+              },
+              rows: [headerRow, ...bodyRows],
+            }),
+          );
+          out.push(new Paragraph({ spacing: { after: 60 } }));
+        } else if (item.kind === 'diagram' && (item.imageDataUrl || item.svg)) {
+          const rendered = renderVisualToRaster({ svg: item.svg, imageDataUrl: item.imageDataUrl }, 960);
+          if (rendered) {
+            let width = Math.min(460, Math.round(rendered.width * (rendered.width > 600 ? 0.5 : 1)));
+            if (width < 180) width = Math.min(420, rendered.width * 2);
+            let height = Math.round((rendered.height / Math.max(rendered.width, 1)) * width);
+            if (height > 270) {
+              height = 270;
+              width = Math.round((rendered.width / Math.max(rendered.height, 1)) * height);
+            }
+            out.push(
+              new Paragraph({
+                alignment: AlignmentType.CENTER,
+                children: [
+                  new ImageRun({
+                    data: rendered.buffer,
+                    transformation: { width, height },
+                    type: rendered.docType,
+                  }),
+                ],
+                keepNext: true,
+                spacing: { before: 100, after: 40 },
+              }),
+            );
+            out.push(
+              new Paragraph({
+                alignment: AlignmentType.CENTER,
+                children: makeRuns(
+                  `चित्र / Figure: ${item.caption || item.text || 'Solution Diagram'}`,
+                  { italics: true, size: 18, color: '475569' },
+                ),
+                spacing: { before: 0, after: 100 },
+              }),
+            );
+          }
+        } else if (item.kind === 'bullet') {
+          out.push(
+            new Paragraph({
+              ...boxStyle,
+              children: [
+                ...makeRuns('• ', { bold: true, color: '0D9488', size: 21 }),
+                ...makeRuns(item.text, { size: 20, color: '334155' }),
+              ],
+              indent: { left: opts.shaded ? 380 : 420, hanging: 180 },
+              spacing: { before: 20, after: 55, line: 276 },
+            }),
+          );
+        } else if (item.kind === 'numbered') {
+          out.push(
+            new Paragraph({
+              ...boxStyle,
+              children: [
+                ...makeRuns(`${item.marker || '1'} `, { bold: true, color: '0F172A', size: 21 }),
+                ...makeRuns(item.text, { size: 20, color: '1E293B' }),
+              ],
+              indent: { left: opts.shaded ? 520 : 540, hanging: 220 },
+              spacing: { before: 24, after: 60, line: 276 },
+            }),
+          );
+        } else if (item.kind === 'subpoint') {
+          out.push(
+            new Paragraph({
+              ...boxStyle,
+              children: [
+                ...makeRuns(`${item.marker || '–'} `, { bold: true, color: '0F172A', size: 20 }),
+                ...makeRuns(item.text, { size: 20, color: '334155' }),
+              ],
+              indent: { left: opts.shaded ? 620 : 660, hanging: 240 },
+              spacing: { before: 15, after: 45, line: 276 },
+            }),
+          );
+        } else if (item.kind === 'step') {
+          out.push(
+            new Paragraph({
+              ...boxStyle,
+              children: makeRuns(item.text, { size: 20, color: '1E293B' }),
+              indent: { left: opts.shaded ? 300 : 340 },
+              spacing: { before: 20, after: 45, line: 276 },
+            }),
+          );
+        } else {
+          out.push(
+            new Paragraph({
+              ...boxStyle,
+              children: makeRuns(item.text, { size: 20, color: '334155' }),
+              indent: { left: opts.shaded ? 200 : 240 },
+              spacing: { before: 20, after: 50, line: 276 },
+            }),
+          );
+        }
+      }
+
+      return out;
+    };
+
+    const children: Array<Paragraph | Table> = [];
+
+    // Document Title Banner
+    const cleanTitle = cleanPdfText(config.title || 'Practice Question Set');
     children.push(
       new Paragraph({
-        text: config.title,
-        heading: HeadingLevel.HEADING_1,
+        alignment: AlignmentType.CENTER,
+        children: makeRuns(cleanTitle, { bold: true, size: 32, color: '0F172A' }),
+        spacing: { before: 0, after: 80 },
+      }),
+    );
+
+    const subtitleParts = [
+      `${items.length} Questions`,
+      config.separateAnswerKey
+        ? config.includeExplanations
+          ? 'Answer Key + Point-wise Discussion'
+          : 'Separate Answer Key'
+        : config.includeExplanations
+          ? 'With Answers & Point-wise Solutions'
+          : config.includeAnswers
+            ? 'With Answers'
+            : 'Question Paper',
+    ];
+    children.push(
+      new Paragraph({
+        alignment: AlignmentType.CENTER,
+        children: makeRuns(subtitleParts.join('  •  '), { size: 19, color: '475569' }),
+        border: {
+          bottom: { style: BorderStyle.SINGLE, size: 12, color: '0D9488', space: 8 },
+        },
         spacing: { after: 240 },
       }),
     );
 
+    // Part 1: Questions
     items.forEach((q, i) => {
       const num = getDisplayNum(q, i, config.numberingMode);
+      const stemBlocks = parseQuestionStemBlocks(cleanPdfText(q.questionText));
+      const firstBlock = stemBlocks[0];
+      const hasLeadText = firstBlock?.kind === 'text';
+
       children.push(
         new Paragraph({
-          children: [new TextRun({ text: `${num}. ${q.questionText}`, bold: true, size: 24 })],
-          spacing: { before: 160, after: 100 },
+          children: [
+            ...makeRuns(`${num}. `, { bold: true, size: 23, color: '0F172A' }),
+            ...(hasLeadText ? makeRuns(firstBlock.text, { bold: true, size: 22, color: '0F172A' }) : []),
+          ],
+          keepNext: true,
+          spacing: { before: 180, after: stemBlocks.length > 1 ? 60 : 90, line: 276 },
         }),
       );
-      for (const opt of q.options) {
-        children.push(
-          new Paragraph({
-            children: [
-              new TextRun({ text: `(${opt.key}) `, bold: true, size: 22 }),
-              new TextRun({ text: opt.text, size: 22 }),
-            ],
-            spacing: { after: 60 },
-          }),
-        );
+
+      for (let bIdx = hasLeadText ? 1 : 0; bIdx < stemBlocks.length; bIdx++) {
+        const blk = stemBlocks[bIdx];
+        if (blk.kind === 'table' && blk.headers.length > 0) {
+          const colPct = Math.floor(100 / blk.headers.length);
+          const headerRow = new TableRow({
+            tableHeader: true,
+            children: blk.headers.map(
+              (h) =>
+                new TableCell({
+                  width: { size: colPct, type: WidthType.PERCENTAGE },
+                  shading: { type: ShadingType.CLEAR, color: 'auto', fill: 'E6F4F1' },
+                  margins: { top: 70, bottom: 70, left: 110, right: 110 },
+                  children: [
+                    new Paragraph({
+                      children: makeRuns(h, { bold: true, size: 20, color: '0F172A' }),
+                    }),
+                  ],
+                }),
+            ),
+          });
+          const bodyRows = blk.rows.map(
+            (row, rIdx) =>
+              new TableRow({
+                children: row.map(
+                  (cell) =>
+                    new TableCell({
+                      width: { size: colPct, type: WidthType.PERCENTAGE },
+                      shading: {
+                        type: ShadingType.CLEAR,
+                        color: 'auto',
+                        fill: rIdx % 2 === 1 ? 'F8FAFC' : 'FFFFFF',
+                      },
+                      margins: { top: 65, bottom: 65, left: 110, right: 110 },
+                      children: [
+                        new Paragraph({
+                          children: makeRuns(cell, { size: 20, color: '1E293B' }),
+                        }),
+                      ],
+                    }),
+                ),
+              }),
+          );
+          children.push(
+            new Table({
+              width: { size: 100, type: WidthType.PERCENTAGE },
+              borders: {
+                top: { style: BorderStyle.SINGLE, size: 4, color: '94A3B8' },
+                bottom: { style: BorderStyle.SINGLE, size: 4, color: '94A3B8' },
+                left: { style: BorderStyle.SINGLE, size: 4, color: '94A3B8' },
+                right: { style: BorderStyle.SINGLE, size: 4, color: '94A3B8' },
+                insideHorizontal: { style: BorderStyle.SINGLE, size: 4, color: 'CBD5E1' },
+                insideVertical: { style: BorderStyle.SINGLE, size: 4, color: 'CBD5E1' },
+              },
+              rows: [headerRow, ...bodyRows],
+            }),
+          );
+          children.push(new Paragraph({ keepNext: true, spacing: { after: 60 } }));
+        } else if (blk.kind === 'text') {
+          children.push(
+            new Paragraph({
+              children: makeRuns(blk.text, { bold: true, size: 21, color: '0F172A' }),
+              indent: { left: 240 },
+              keepNext: true,
+              spacing: { after: bIdx === stemBlocks.length - 1 ? 85 : 40, line: 276 },
+            }),
+          );
+        }
       }
-      if (config.includeAnswers && !config.separateAnswerKey) {
+
+      for (const opt of q.options) {
+        const optText = cleanPdfText(opt.text);
+        const isCorrectInline =
+          config.includeAnswers && !config.separateAnswerKey && opt.key === q.correctOption;
         children.push(
           new Paragraph({
             children: [
-              new TextRun({
-                text: `Correct Answer: (${q.correctOption}) ${q.correctAnswerText}`,
+              ...makeRuns(`(${opt.key}) `, {
                 bold: true,
-                color: '0D9488',
-                size: 22,
+                size: 21,
+                color: isCorrectInline ? '0F766E' : '0F172A',
+              }),
+              ...makeRuns(optText, {
+                bold: isCorrectInline,
+                size: 21,
+                color: isCorrectInline ? '0F766E' : '1E293B',
               }),
             ],
-            spacing: { before: 80, after: 60 },
+            indent: { left: 360, hanging: 240 },
+            spacing: { after: 55, line: 264 },
           }),
         );
       }
+
+      // Inline Mode: Answer + Shaded Point-wise Discussion right below each question
+      if (config.includeAnswers && !config.separateAnswerKey && q.correctOption) {
+        children.push(
+          new Paragraph({
+            children: [
+              ...makeRuns('Answer: ', { bold: true, color: '0F766E', size: 21 }),
+              ...makeRuns(`${q.correctOption}`, { bold: true, color: '0D9488', size: 21 }),
+            ],
+            spacing: { before: 90, after: 50 },
+          }),
+        );
+      }
+
       if (config.includeExplanations && !config.separateAnswerKey && q.explanation) {
         children.push(
           new Paragraph({
-            children: [
-              new TextRun({ text: 'Explanation: ', bold: true, size: 21 }),
-              new TextRun({ text: q.explanation, size: 21, color: '334155' }),
-            ],
-            spacing: { after: 160 },
+            shading: { type: ShadingType.CLEAR, color: 'auto', fill: 'F8FAFC' },
+            border: {
+              left: { style: BorderStyle.SINGLE, size: 12, color: '0D9488', space: 8 },
+            },
+            children: makeRuns('Solution:', { bold: true, color: '0F172A', size: 21 }),
+            indent: { left: 160 },
+            keepNext: true,
+            spacing: { before: 40, after: 40 },
+          }),
+        );
+        children.push(...buildPointWiseParagraphs(q.explanation, { shaded: true }));
+      }
+
+      // Subtle divider between questions
+      if (i < items.length - 1) {
+        children.push(
+          new Paragraph({
+            border: {
+              bottom: { style: BorderStyle.SINGLE, size: 4, color: 'E2E8F0', space: 6 },
+            },
+            spacing: { before: 60, after: 80 },
           }),
         );
       }
     });
 
+    // Part 2 & Part 3 (Exam Book Mode — matching Platform competitive exam booklet)
     if (config.separateAnswerKey) {
+      // Page break → Bordered 5-Column ANSWER KEY Table
+      children.push(new Paragraph({ children: [new PageBreak()] }));
       children.push(
         new Paragraph({
-          text: 'Answer Key',
-          heading: HeadingLevel.HEADING_2,
-          spacing: { before: 320, after: 160 },
+          alignment: AlignmentType.CENTER,
+          children: makeRuns('ANSWER KEY', { bold: true, size: 28, color: '0F172A' }),
+          border: {
+            bottom: { style: BorderStyle.SINGLE, size: 12, color: '0D9488', space: 6 },
+          },
+          spacing: { before: 40, after: 200 },
         }),
       );
-      items.forEach((q, i) => {
-        const num = getDisplayNum(q, i, config.numberingMode);
-        children.push(
-          new Paragraph({
-            children: [
-              new TextRun({
-                text: `${num}. (${q.correctOption}) ${q.correctAnswerText}`,
-                bold: true,
-                size: 22,
-              }),
-            ],
-            spacing: { after: 60 },
-          }),
-        );
-        if (config.includeExplanations && q.explanation) {
-          children.push(
-            new Paragraph({
-              children: [new TextRun({ text: q.explanation, size: 20, color: '475569' })],
-              spacing: { after: 120 },
+
+      const cols = 5;
+      const totalRows = Math.ceil(items.length / cols);
+      const tableRows: TableRow[] = [];
+
+      for (let r = 0; r < totalRows; r++) {
+        const cells: TableCell[] = [];
+        for (let c = 0; c < cols; c++) {
+          const idx = r * cols + c;
+          const q = items[idx];
+          const cellText = q
+            ? `${getDisplayNum(q, idx, config.numberingMode)}. ${q.correctOption || '-'}`
+            : '';
+          cells.push(
+            new TableCell({
+              width: { size: 20, type: WidthType.PERCENTAGE },
+              shading: {
+                type: ShadingType.CLEAR,
+                color: 'auto',
+                fill: r % 2 === 0 ? 'F8FAFC' : 'FFFFFF',
+              },
+              margins: { top: 80, bottom: 80, left: 100, right: 100 },
+              children: [
+                new Paragraph({
+                  alignment: AlignmentType.CENTER,
+                  children: makeRuns(cellText, { bold: true, size: 20, color: '0F172A' }),
+                }),
+              ],
             }),
           );
         }
-      });
+        tableRows.push(new TableRow({ children: cells }));
+      }
+
+      children.push(
+        new Table({
+          width: { size: 100, type: WidthType.PERCENTAGE },
+          borders: {
+            top: { style: BorderStyle.SINGLE, size: 6, color: '94A3B8' },
+            bottom: { style: BorderStyle.SINGLE, size: 6, color: '94A3B8' },
+            left: { style: BorderStyle.SINGLE, size: 6, color: '94A3B8' },
+            right: { style: BorderStyle.SINGLE, size: 6, color: '94A3B8' },
+            insideHorizontal: { style: BorderStyle.SINGLE, size: 4, color: 'CBD5E1' },
+            insideVertical: { style: BorderStyle.SINGLE, size: 4, color: 'CBD5E1' },
+          },
+          rows: tableRows,
+        }),
+      );
+
+      // Page break → DISCUSSION (Point-wise Solutions)
+      if (config.includeExplanations && items.some((q) => Boolean(q.explanation?.trim()))) {
+        children.push(new Paragraph({ children: [new PageBreak()] }));
+        children.push(
+          new Paragraph({
+            alignment: AlignmentType.CENTER,
+            children: [
+              ...makeRuns('DISCUSSION', { bold: true, size: 28, color: '0F172A' }),
+              ...makeRuns('  (Point-wise Solutions)', { bold: true, size: 22, color: '0D9488' }),
+            ],
+            border: {
+              bottom: { style: BorderStyle.SINGLE, size: 12, color: '0D9488', space: 6 },
+            },
+            spacing: { before: 40, after: 200 },
+          }),
+        );
+
+        items.forEach((q, i) => {
+          const num = getDisplayNum(q, i, config.numberingMode);
+          const cleanedExp = cleanPdfText(q.explanation || '');
+          const parsedExp = parsePointWiseExplanation(cleanedExp);
+          const leadText = parsedExp.lead || cleanPdfText(q.correctAnswerText || '');
+
+          children.push(
+            new Paragraph({
+              children: [
+                ...makeRuns(`${num}. ${q.correctOption || '-'} `, {
+                  bold: true,
+                  size: 22,
+                  color: '0F766E',
+                }),
+                ...(leadText ? makeRuns(leadText, { bold: true, size: 21, color: '0F172A' }) : []),
+              ],
+              keepNext: parsedExp.items.length > 0,
+              spacing: { before: 150, after: 60, line: 276 },
+            }),
+          );
+
+          if (parsedExp.items.length > 0) {
+            children.push(...buildPointWiseParagraphs(cleanedExp, { shaded: false, omitLead: true }));
+          }
+
+          if (i < items.length - 1) {
+            children.push(
+              new Paragraph({
+                border: {
+                  bottom: { style: BorderStyle.SINGLE, size: 4, color: 'E2E8F0', space: 4 },
+                },
+                spacing: { before: 40, after: 60 },
+              }),
+            );
+          }
+        });
+      }
+    }
+
+    const headerParts = [config.headerText, config.watermarkText]
+      .map((s) => cleanPdfText(s || ''))
+      .filter(Boolean);
+    const footerLabel = cleanPdfText(config.footerText || 'Exported from Earthpuls');
+
+    const footerRuns: TextRun[] = [...makeRuns(footerLabel, { size: 17, color: '64748B' })];
+    if (config.showPageNumbers) {
+      footerRuns.push(
+        ...makeRuns('   |   Page ', { size: 17, color: '64748B' }),
+        new TextRun({ children: [PageNumber.CURRENT], font: 'Calibri', size: 17, color: '64748B' }),
+        ...makeRuns(' of ', { size: 17, color: '64748B' }),
+        new TextRun({ children: [PageNumber.TOTAL_PAGES], font: 'Calibri', size: 17, color: '64748B' }),
+      );
     }
 
     const doc = new Document({
-      sections: [{ children }],
+      sections: [
+        {
+          properties: {
+            page: {
+              margin: {
+                top: 1008,
+                bottom: 1008,
+                left: 1008,
+                right: 1008,
+              },
+            },
+          },
+          headers:
+            headerParts.length > 0
+              ? {
+                  default: new Header({
+                    children: [
+                      new Paragraph({
+                        alignment: AlignmentType.RIGHT,
+                        children: makeRuns(headerParts.join('  •  '), { size: 17, color: '64748B' }),
+                        border: {
+                          bottom: { style: BorderStyle.SINGLE, size: 4, color: 'E2E8F0', space: 4 },
+                        },
+                      }),
+                    ],
+                  }),
+                }
+              : undefined,
+          footers: {
+            default: new Footer({
+              children: [
+                new Paragraph({
+                  alignment: AlignmentType.CENTER,
+                  children: footerRuns,
+                  border: {
+                    top: { style: BorderStyle.SINGLE, size: 4, color: 'E2E8F0', space: 4 },
+                  },
+                }),
+              ],
+            }),
+          },
+          children,
+        },
+      ],
     });
     const buffer = await Packer.toBuffer(doc);
     return {

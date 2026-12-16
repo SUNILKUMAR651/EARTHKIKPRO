@@ -6,6 +6,7 @@ import { authRouter } from './src/server/routes/authRoutes.ts';
 import { batchRouter } from './src/server/routes/batchRoutes.ts';
 import { workspaceRouter } from './src/server/routes/workspaceRoutes.ts';
 import { adminRouter } from './src/server/routes/adminRoutes.ts';
+import { studioRouter } from './src/server/routes/studioRoutes.ts';
 import { recoverInterruptedBatches } from './src/server/batchWorker.ts';
 
 export const OPENAPI_SPEC = {
@@ -133,6 +134,7 @@ export function createApiApp(): Express {
   app.use('/api/auth', authRouter);
   app.use('/api', batchRouter);
   app.use('/api', workspaceRouter);
+  app.use('/api', studioRouter);
   app.use('/api/admin', adminRouter);
 
   // Unknown API route 404

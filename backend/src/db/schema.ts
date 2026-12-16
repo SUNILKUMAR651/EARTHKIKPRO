@@ -504,3 +504,230 @@ export const auditLogs = pgTable(
   },
   (table) => [index('audit_logs_org_created_idx').on(table.organizationId, table.createdAt)],
 );
+
+// ============================================================================
+// AI Question Paper Studio & Smart Test Creator Tables
+// ============================================================================
+
+export const studioCustomCategories = pgTable(
+  'studio_custom_categories',
+  {
+    id: serial('id').primaryKey(),
+    organizationId: integer('organization_id')
+      .references(() => organizations.id, { onDelete: 'cascade' })
+      .notNull(),
+    createdBy: integer('created_by').references(() => profiles.id, { onDelete: 'set null' }),
+    kind: text('kind').notNull().default('exam'), // exam | subject
+    categoryGroup: text('category_group').notNull().default('custom'), // school | competitive | custom
+    name: text('name').notNull(),
+    parentExam: text('parent_exam'),
+    defaultDurationMin: integer('default_duration_min').notNull().default(60),
+    defaultPositiveMarks: doublePrecision('default_positive_marks').notNull().default(1),
+    defaultNegativeMarks: doublePrecision('default_negative_marks').notNull().default(0),
+    metadataJson: jsonb('metadata_json').$type<Record<string, unknown>>().notNull().default({}),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [index('studio_custom_cat_org_idx').on(table.organizationId, table.kind)],
+);
+
+export const studioExamTemplates = pgTable(
+  'studio_exam_templates',
+  {
+    id: serial('id').primaryKey(),
+    organizationId: integer('organization_id')
+      .references(() => organizations.id, { onDelete: 'cascade' })
+      .notNull(),
+    createdBy: integer('created_by').references(() => profiles.id, { onDelete: 'set null' }),
+    name: text('name').notNull(),
+    examCategory: text('exam_category').notNull().default('competitive'), // school | competitive | custom
+    examName: text('exam_name').notNull(),
+    durationMinutes: integer('duration_minutes').notNull().default(120),
+    totalMarks: doublePrecision('total_marks').notNull().default(100),
+    negativeMarking: doublePrecision('negative_marking').notNull().default(0),
+    headerTitle: text('header_title').notNull().default('Examination Question Paper'),
+    instituteName: text('institute_name').notNull().default('Earthpuls Academy'),
+    instructionsJson: jsonb('instructions_json').$type<string[]>().notNull().default([]),
+    sectionsJson: jsonb('sections_json')
+      .$type<
+        Array<{
+          id: string;
+          name: string;
+          questionType: string;
+          questionCount: number;
+          marksPerQuestion: number;
+          negativeMarks: number;
+          subject?: string;
+        }>
+      >()
+      .notNull()
+      .default([]),
+    isDefault: boolean('is_default').notNull().default(false),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [index('studio_exam_tpl_org_idx').on(table.organizationId)],
+);
+
+export const questionPapers = pgTable(
+  'question_papers',
+  {
+    id: serial('id').primaryKey(),
+    organizationId: integer('organization_id')
+      .references(() => organizations.id, { onDelete: 'cascade' })
+      .notNull(),
+    createdBy: integer('created_by').references(() => profiles.id, { onDelete: 'set null' }),
+    title: text('title').notNull(),
+    paperCode: text('paper_code').notNull(),
+    status: text('status').notNull().default('draft'), // draft | saved | published | archived
+    examCategory: text('exam_category').notNull().default('competitive'), // school | competitive | custom
+    examName: text('exam_name').notNull().default('BPSC'),
+    boardOrClass: text('board_or_class').notNull().default('General'),
+    subjectsJson: jsonb('subjects_json').$type<string[]>().notNull().default([]),
+    chapterOrTopic: text('chapter_or_topic').notNull().default(''),
+    language: text('language').notNull().default('Bilingual'),
+    difficulty: text('difficulty').notNull().default('Mixed'),
+    durationMinutes: integer('duration_minutes').notNull().default(120),
+    totalMarks: doublePrecision('total_marks').notNull().default(100),
+    positiveMarksDefault: doublePrecision('positive_marks_default').notNull().default(1),
+    negativeMarksDefault: doublePrecision('negative_marks_default').notNull().default(0),
+    instituteName: text('institute_name').notNull().default('Earthpuls Academy'),
+    headerSubtitle: text('header_subtitle').notNull().default('Practice & Assessment Examination'),
+    instructionsJson: jsonb('instructions_json').$type<string[]>().notNull().default([]),
+    sectionsJson: jsonb('sections_json')
+      .$type<Array<{ id: string; title: string; instructions?: string }>>()
+      .notNull()
+      .default([]),
+    isPreviousYear: boolean('is_previous_year').notNull().default(false),
+    examYear: text('exam_year').notNull().default(''),
+    questionCount: integer('question_count').notNull().default(0),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('question_papers_org_status_idx').on(table.organizationId, table.status),
+    index('question_papers_created_idx').on(table.createdAt),
+  ],
+);
+
+export const paperQuestions = pgTable(
+  'paper_questions',
+  {
+    id: serial('id').primaryKey(),
+    paperId: integer('paper_id')
+      .references(() => questionPapers.id, { onDelete: 'cascade' })
+      .notNull(),
+    organizationId: integer('organization_id')
+      .references(() => organizations.id, { onDelete: 'cascade' })
+      .notNull(),
+    sectionId: text('section_id').notNull().default('sec-1'),
+    sequenceIndex: integer('sequence_index').notNull().default(0),
+    questionNumber: text('question_number').notNull().default('1'),
+    questionType: text('question_type').notNull().default('single_mcq'),
+    subject: text('subject').notNull().default('General Studies'),
+    chapter: text('chapter').notNull().default(''),
+    topic: text('topic').notNull().default(''),
+    subtopic: text('subtopic').notNull().default(''),
+    difficulty: text('difficulty').notNull().default('Medium'),
+    language: text('language').notNull().default('English'),
+    marks: doublePrecision('marks').notNull().default(1),
+    negativeMarks: doublePrecision('negative_marks').notNull().default(0),
+    questionText: text('question_text').notNull(),
+    passageText: text('passage_text').notNull().default(''),
+    optionsJson: jsonb('options_json')
+      .$type<Array<{ key: string; text: string }>>()
+      .notNull()
+      .default([]),
+    correctAnswer: text('correct_answer').notNull().default(''),
+    explanation: text('explanation').notNull().default(''),
+    diagramSvg: text('diagram_svg').notNull().default(''),
+    sourceMode: text('source_mode').notNull().default('manual'), // paste | ai_generate | document_upload | manual | question_bank | pyq
+    isPyq: boolean('is_pyq').notNull().default(false),
+    pyqExamTag: text('pyq_exam_tag').notNull().default(''),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('paper_questions_paper_seq_idx').on(table.paperId, table.sequenceIndex),
+    index('paper_questions_org_idx').on(table.organizationId, table.subject),
+  ],
+);
+
+export const onlineTests = pgTable(
+  'online_tests',
+  {
+    id: serial('id').primaryKey(),
+    paperId: integer('paper_id')
+      .references(() => questionPapers.id, { onDelete: 'cascade' })
+      .notNull(),
+    organizationId: integer('organization_id')
+      .references(() => organizations.id, { onDelete: 'cascade' })
+      .notNull(),
+    createdBy: integer('created_by').references(() => profiles.id, { onDelete: 'set null' }),
+    title: text('title').notNull(),
+    shareCode: text('share_code').notNull().unique(),
+    status: text('status').notNull().default('published'), // draft | published | closed
+    durationMinutes: integer('duration_minutes').notNull().default(60),
+    shuffleQuestions: boolean('shuffle_questions').notNull().default(false),
+    shuffleOptions: boolean('shuffle_options').notNull().default(false),
+    showResultImmediately: boolean('show_result_immediately').notNull().default(true),
+    allowAnswerReview: boolean('allow_answer_review').notNull().default(true),
+    passingScorePercent: doublePrecision('passing_score_percent').notNull().default(40),
+    accessMode: text('access_mode').notNull().default('public_link'), // public_link | org_only
+    startsAt: timestamp('starts_at'),
+    endsAt: timestamp('ends_at'),
+    attemptCount: integer('attempt_count').notNull().default(0),
+    avgScorePercent: doublePrecision('avg_score_percent').notNull().default(0),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('online_tests_org_status_idx').on(table.organizationId, table.status),
+  ],
+);
+
+export const testAttempts = pgTable(
+  'test_attempts',
+  {
+    id: serial('id').primaryKey(),
+    testId: integer('test_id')
+      .references(() => onlineTests.id, { onDelete: 'cascade' })
+      .notNull(),
+    paperId: integer('paper_id')
+      .references(() => questionPapers.id, { onDelete: 'cascade' })
+      .notNull(),
+    organizationId: integer('organization_id')
+      .references(() => organizations.id, { onDelete: 'cascade' })
+      .notNull(),
+    studentName: text('student_name').notNull(),
+    studentEmail: text('student_email').notNull().default(''),
+    studentRollNo: text('student_roll_no').notNull().default(''),
+    userId: integer('user_id').references(() => profiles.id, { onDelete: 'set null' }),
+    answersJson: jsonb('answers_json').$type<Record<string, string>>().notNull().default({}),
+    scoreObtained: doublePrecision('score_obtained').notNull().default(0),
+    maxScore: doublePrecision('max_score').notNull().default(0),
+    percentage: doublePrecision('percentage').notNull().default(0),
+    correctCount: integer('correct_count').notNull().default(0),
+    wrongCount: integer('wrong_count').notNull().default(0),
+    unattemptedCount: integer('unattempted_count').notNull().default(0),
+    timeSpentSeconds: integer('time_spent_seconds').notNull().default(0),
+    passed: boolean('passed').notNull().default(false),
+    questionResultsJson: jsonb('question_results_json')
+      .$type<
+        Array<{
+          questionId: number;
+          given: string;
+          expected: string;
+          isCorrect: boolean;
+          marksAwarded: number;
+        }>
+      >()
+      .notNull()
+      .default([]),
+    submittedAt: timestamp('submitted_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('test_attempts_test_idx').on(table.testId),
+    index('test_attempts_org_idx').on(table.organizationId, table.submittedAt),
+  ],
+);
+

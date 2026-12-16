@@ -1,6 +1,7 @@
 export type PageId =
   | 'overview'
   | 'new-batch'
+  | 'question-paper-studio'
   | 'mcq-generator'
   | 'batches'
   | 'batch-monitor'

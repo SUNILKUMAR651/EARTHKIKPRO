@@ -5,17 +5,34 @@ import {
   CheckCircle2,
   CheckSquare,
   Download,
+  Image as ImageIcon,
+  Loader2,
   Pause,
   Play,
   RefreshCw,
   RotateCcw,
   Square,
+  Trash2,
   Zap,
 } from 'lucide-react';
-import { apiDownload, apiFetch, buildApiUrl, getActiveBearerToken } from '../lib/api.ts';
+import {
+  apiDownload,
+  apiFetch,
+  buildApiUrl,
+  deleteQuestionDiagram,
+  generateQuestionDiagram,
+  getActiveBearerToken,
+} from '../lib/api.ts';
 import { recordExportToFirestore, syncBatchSummaryToFirestore } from '../lib/firestoreSync.ts';
 import { estimateBatchThroughput } from '../utils/mcqParser.ts';
+import {
+  extractDiagramsFromExplanation,
+  VISUAL_MODE_OPTIONS,
+  type SolutionVisualMode,
+} from '../utils/diagramHelper.ts';
+import { ExplanationView } from './ExplanationView.tsx';
 import { MathText } from './MathText.tsx';
+import { QuestionStemView } from './QuestionStemView.tsx';
 import type { BatchRecord, PageId, QuestionRecord } from '../types/app.ts';
 
 interface BatchMonitorPageProps {
@@ -33,6 +50,8 @@ export const BatchMonitorPage: React.FC<BatchMonitorPageProps> = ({
   const [questions, setQuestions] = useState<QuestionRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [diagramBusyId, setDiagramBusyId] = useState<number | null>(null);
+  const [diagramMode, setDiagramMode] = useState<SolutionVisualMode>('auto');
   const [expandedId, setExpandedId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const lastSyncedKeyRef = useRef<string>('');
@@ -151,6 +170,43 @@ export const BatchMonitorPage: React.FC<BatchMonitorPageProps> = ({
       onNotify(err instanceof Error ? err.message : 'Export failed.', 'error');
     } finally {
       setBusyAction(null);
+    }
+  };
+
+  const handleGenerateDiagram = async (questionId: number) => {
+    setDiagramBusyId(questionId);
+    try {
+      const res = await generateQuestionDiagram<QuestionRecord>(questionId, {
+        visualMode: diagramMode,
+      });
+      setQuestions((prev) =>
+        prev.map((q) => (q.id === res.question.id ? { ...q, ...res.question } : q)),
+      );
+      onNotify(
+        res.fallbackNotice
+          ? `${res.diagram.caption} — ${res.fallbackNotice}`
+          : `Generated ${res.diagram.source || 'visual'}: ${res.diagram.caption}`,
+        'success',
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to generate diagram.', 'error');
+    } finally {
+      setDiagramBusyId(null);
+    }
+  };
+
+  const handleRemoveDiagram = async (questionId: number) => {
+    setDiagramBusyId(questionId);
+    try {
+      const res = await deleteQuestionDiagram<QuestionRecord>(questionId);
+      setQuestions((prev) =>
+        prev.map((q) => (q.id === res.question.id ? { ...q, ...res.question } : q)),
+      );
+      onNotify('Solution diagram removed.', 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to remove diagram.', 'error');
+    } finally {
+      setDiagramBusyId(null);
     }
   };
 
@@ -385,37 +441,43 @@ export const BatchMonitorPage: React.FC<BatchMonitorPageProps> = ({
             return (
               <div key={q.id} className="p-4">
                 <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setExpandedId(isOpen ? null : q.id)}
-                    className="text-left flex-1 min-w-0 cursor-pointer"
-                  >
-                    <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 mb-1">
-                      <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">
-                        #{q.originalNumber}
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span>{q.detectedLanguage}</span>
-                      <span aria-hidden="true">·</span>
-                      <span>{q.difficulty}</span>
-                      {q.processingTimeMs > 0 && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span className="font-mono tabular-nums">
-                            {(q.processingTimeMs / 1000).toFixed(2)}s
-                          </span>
-                        </>
-                      )}
-                    </div>
+                  <div className="flex-1 min-w-0 space-y-1.5">
+                    <button
+                      type="button"
+                      aria-expanded={isOpen}
+                      onClick={() => setExpandedId(isOpen ? null : q.id)}
+                      className="text-left w-full cursor-pointer group"
+                    >
+                      <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                        <span className="font-mono font-semibold text-slate-900 dark:text-slate-100 group-hover:text-teal-700 dark:group-hover:text-teal-400">
+                          #{q.originalNumber}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span>{q.detectedLanguage}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{q.difficulty}</span>
+                        {q.processingTimeMs > 0 && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-mono tabular-nums">
+                              {(q.processingTimeMs / 1000).toFixed(2)}s
+                            </span>
+                          </>
+                        )}
+                        <span className="ml-auto text-[11px] font-medium text-teal-700 dark:text-teal-400">
+                          {isOpen ? 'Hide details' : 'View options & solution'}
+                        </span>
+                      </div>
+                    </button>
                     <div className="text-sm font-medium text-slate-900 dark:text-slate-100">
-                      <MathText text={q.formattedText || q.originalText} />
+                      <QuestionStemView text={q.formattedText || q.originalText} compact />
                     </div>
-                  </button>
+                  </div>
 
                   <div className="flex items-center gap-3 shrink-0">
                     {q.correctOption && (
                       <span className="text-xs font-mono font-semibold text-teal-700 dark:text-teal-400">
-                        Ans: ({q.correctOption})
+                        Answer: {q.correctOption}
                       </span>
                     )}
                     <span
@@ -446,9 +508,9 @@ export const BatchMonitorPage: React.FC<BatchMonitorPageProps> = ({
                   <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2.5 text-sm">
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       {(q.formattedOptionsJson?.length ? q.formattedOptionsJson : q.originalOptionsJson).map(
-                        (opt) => (
+                        (opt, optIdx) => (
                           <div
-                            key={opt.key}
+                            key={`${opt.key}-${optIdx}`}
                             className={`px-3 py-2 rounded-lg border text-xs ${
                               opt.key === q.correctOption
                                 ? 'border-teal-500/60 bg-teal-50/70 dark:bg-teal-950/40 text-teal-900 dark:text-teal-200 font-medium'
@@ -462,12 +524,67 @@ export const BatchMonitorPage: React.FC<BatchMonitorPageProps> = ({
                       )}
                     </div>
 
-                    {q.explanation && (
-                      <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 text-xs text-slate-700 dark:text-slate-300">
-                        <div className="font-semibold text-slate-900 dark:text-slate-100 mb-1">
-                          Explanation
-                        </div>
-                        <MathText text={q.explanation} />
+                    {q.correctOption && (
+                      <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                        Answer: {q.correctOption}
+                      </div>
+                    )}
+
+                    {q.explanation && <ExplanationView text={q.explanation} />}
+
+                    {q.processingStatus !== 'pending' && q.processingStatus !== 'queued' && (
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        {(() => {
+                          const hasDiag =
+                            extractDiagramsFromExplanation(q.explanation || '').diagrams.length > 0;
+                          const isDiagBusy = diagramBusyId === q.id;
+                          return (
+                            <>
+                              <select
+                                aria-label="Diagram style"
+                                value={diagramMode}
+                                onChange={(e) => setDiagramMode(e.target.value as SolutionVisualMode)}
+                                className="px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-slate-100"
+                              >
+                                {VISUAL_MODE_OPTIONS.map((opt) => (
+                                  <option key={opt.value} value={opt.value}>
+                                    {opt.shortLabel}
+                                  </option>
+                                ))}
+                              </select>
+                              <button
+                                type="button"
+                                disabled={isDiagBusy}
+                                onClick={() => void handleGenerateDiagram(q.id)}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-teal-300 dark:border-teal-800 bg-teal-50/70 dark:bg-teal-950/40 text-teal-800 dark:text-teal-300 hover:bg-teal-100 dark:hover:bg-teal-900/50 disabled:opacity-50 text-xs font-semibold cursor-pointer"
+                              >
+                                {isDiagBusy ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                ) : (
+                                  <ImageIcon className="w-3.5 h-3.5" />
+                                )}
+                                <span>
+                                  {isDiagBusy
+                                    ? 'Generating Visual...'
+                                    : hasDiag
+                                      ? 'Regenerate Visual'
+                                      : 'Generate Diagram / Pic'}
+                                </span>
+                              </button>
+                              {hasDiag && (
+                                <button
+                                  type="button"
+                                  disabled={isDiagBusy}
+                                  onClick={() => void handleRemoveDiagram(q.id)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:text-red-600 hover:border-red-200 dark:hover:border-red-900 disabled:opacity-50 text-xs font-medium cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  <span>Remove Diagram</span>
+                                </button>
+                              )}
+                            </>
+                          );
+                        })()}
                       </div>
                     )}
                   </div>

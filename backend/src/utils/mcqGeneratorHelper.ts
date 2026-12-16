@@ -1,3 +1,5 @@
+import { normalizeBareLatexOutsideDelimiters } from './mathSanitizer.ts';
+
 export interface GeneratedMCQItem {
   number: string;
   questionText: string;
@@ -9,6 +11,7 @@ export interface GeneratedMCQItem {
   topic: string;
   difficulty: 'Easy' | 'Medium' | 'Hard';
   language: 'English' | 'Hindi' | 'Bilingual';
+  needsDiagram?: boolean;
 }
 
 export function clampRequestedCount(rawCount: unknown): number {
@@ -29,6 +32,36 @@ export function planGenerationBatches(totalCount: number, maxPerBatch = 15): num
   return batches;
 }
 
+/**
+ * Removes trailing lines inside a question stem that merely duplicate the MCQ option texts
+ * (e.g., when an LLM repeats "- a-2, b-1, c-4, d-3" below "कूट:" inside questionText).
+ */
+export function stripDuplicateOptionsFromStem(
+  questionText: string,
+  options: Array<{ key: string; text: string }>,
+): string {
+  if (!questionText || options.length === 0) return questionText;
+  const optNormSet = new Set(
+    options
+      .map((o) => o.text.toLowerCase().replace(/[^a-z0-9\u0900-\u097F]+/g, ''))
+      .filter((s) => s.length >= 4),
+  );
+  if (optNormSet.size === 0) return questionText;
+
+  const lines = questionText.replace(/\r\n/g, '\n').split('\n');
+  const filtered = lines.filter((line) => {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('|')) return true;
+    const stripped = trimmed
+      .replace(/^(?:[-•*–—]\s*|\(?[A-Ea-eक-ङ]\)[.):\s-]*|[A-Ea-eक-ङ][.):]\s*)/, '')
+      .trim();
+    const norm = stripped.toLowerCase().replace(/[^a-z0-9\u0900-\u097F]+/g, '');
+    return !optNormSet.has(norm);
+  });
+
+  return filtered.join('\n').trim();
+}
+
 export function normalizeGeneratedMCQs(
   rawItems: unknown[],
   fallbackSubject: string,
@@ -40,12 +73,8 @@ export function normalizeGeneratedMCQs(
   for (const raw of rawItems) {
     if (!raw || typeof raw !== 'object') continue;
     const obj = raw as Record<string, unknown>;
-    const qText = String(obj.question || obj.questionText || obj.formatted_question || '').trim();
-    if (qText.length < 5) continue;
-
-    const dedupeKey = qText.toLowerCase().replace(/\s+/g, ' ').slice(0, 120);
-    if (seenStems.has(dedupeKey)) continue;
-    seenStems.add(dedupeKey);
+    const rawQText = String(obj.question || obj.questionText || obj.formatted_question || '').trim();
+    if (rawQText.length < 5) continue;
 
     const rawOpts = Array.isArray(obj.options) ? obj.options : [];
     const options: Array<{ key: string; text: string }> = rawOpts
@@ -72,14 +101,26 @@ export function normalizeGeneratedMCQs(
 
     if (options.length < 2) continue;
 
+    const cleanedOptions = options.map((o) => ({
+      key: o.key,
+      text: normalizeBareLatexOutsideDelimiters(o.text).trim(),
+    }));
+
+    const qText = normalizeBareLatexOutsideDelimiters(
+      stripDuplicateOptionsFromStem(rawQText, cleanedOptions),
+    );
+    const dedupeKey = qText.toLowerCase().replace(/\s+/g, ' ').slice(0, 120);
+    if (seenStems.has(dedupeKey)) continue;
+    seenStems.add(dedupeKey);
+
     let correctKey = String(obj.correct_option || obj.correctOption || '')
       .replace(/[().\s]/g, '')
       .toUpperCase()
       .slice(0, 1);
 
-    let matchedOpt = options.find((o) => o.key === correctKey);
+    let matchedOpt = cleanedOptions.find((o) => o.key === correctKey);
     if (!matchedOpt) {
-      matchedOpt = options[0];
+      matchedOpt = cleanedOptions[0];
       correctKey = matchedOpt.key;
     }
 
@@ -98,14 +139,18 @@ export function normalizeGeneratedMCQs(
     normalized.push({
       number: String(normalized.length + 1),
       questionText: qText,
-      options,
+      options: cleanedOptions,
       correctOption: correctKey,
-      correctAnswerText: matchedOpt.text || String(obj.correct_answer || '').trim(),
-      explanation: String(obj.explanation || '').trim(),
+      correctAnswerText:
+        matchedOpt.text || normalizeBareLatexOutsideDelimiters(String(obj.correct_answer || '').trim()),
+      explanation: normalizeBareLatexOutsideDelimiters(String(obj.explanation || '').trim()),
       subject: String(obj.subject || fallbackSubject || 'General Studies').trim(),
       topic: String(obj.topic || 'Book / Topic Set').trim(),
       difficulty,
       language,
+      ...(typeof obj.needs_diagram === 'boolean' || typeof obj.needsDiagram === 'boolean'
+        ? { needsDiagram: Boolean(obj.needs_diagram ?? obj.needsDiagram) }
+        : {}),
     });
   }
 

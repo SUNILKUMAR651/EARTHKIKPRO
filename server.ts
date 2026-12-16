@@ -1,15 +1,21 @@
 import 'dotenv/config';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { createApiApp, scheduleBatchRecovery } from './backend/server.ts';
+import { ensurePythonSvgServiceRunning } from './backend/src/server/pythonSvgClient.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 async function startServer() {
   const app = createApiApp();
-  const isProd = process.env['NODE_ENV'] === 'production';
+  const distPath = path.resolve(__dirname, 'dist');
+  const hasBuiltDist = fs.existsSync(path.join(distPath, 'index.html'));
+  const isProd =
+    process.env['NODE_ENV'] === 'production' ||
+    (process.env['NODE_ENV'] !== 'development' && hasBuiltDist);
 
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
@@ -20,7 +26,6 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distPath = path.resolve(__dirname, 'dist');
     app.use(express.static(distPath));
     app.get('*', (_req, res) => {
       res.sendFile(path.join(distPath, 'index.html'));
@@ -31,6 +36,7 @@ async function startServer() {
   app.listen(port, '0.0.0.0', () => {
     console.log(`Earthpuls server listening on http://0.0.0.0:${port}`);
     scheduleBatchRecovery();
+    void ensurePythonSvgServiceRunning();
   });
 }
 

@@ -25,12 +25,15 @@ import {
   TeamManagementPage,
 } from './components/AdminConsolePages.tsx';
 import { HelpSupportPage, SettingsPage } from './components/SettingsAndHelpPage.tsx';
+import { QuestionPaperStudioPage } from './components/studio/QuestionPaperStudioPage.tsx';
+import { OnlineTestPlayer } from './components/studio/OnlineTestPlayer.tsx';
 import type { Organization, PageId, UserProfile } from './types/app.ts';
 import { hasPermission } from './utils/permissions.ts';
 
 const PAGE_TITLES: Record<PageId, string> = {
   overview: 'Overview',
   'new-batch': 'Create New Batch',
+  'question-paper-studio': 'Question Paper Studio',
   'mcq-generator': 'Book & Topic MCQ Generator',
   batches: 'All Batches',
   'batch-monitor': 'Batch Monitor',
@@ -247,6 +250,19 @@ export default function App() {
     }
   };
 
+  const publicTestCode =
+    typeof window !== 'undefined'
+      ? new URLSearchParams(window.location.search).get('test')?.trim().toUpperCase() || ''
+      : '';
+
+  if (publicTestCode) {
+    return (
+      <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#0F172A] text-slate-900 dark:text-slate-100 p-4 lg:p-8">
+        <OnlineTestPlayer shareCode={publicTestCode} />
+      </div>
+    );
+  }
+
   if (bootLoading) {
     return (
       <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#0F172A] flex items-center justify-center">
@@ -448,6 +464,9 @@ export default function App() {
               onBatchCreated={(id) => navigate('batch-monitor', id)}
               onNotify={notify}
             />
+          )}
+          {activePage === 'question-paper-studio' && (
+            <QuestionPaperStudioPage orgName={organization.name} onNotify={notify} />
           )}
           {activePage === 'mcq-generator' && (
             <BookMcqGeneratorPage

@@ -522,7 +522,7 @@ async function runJsonVisualPrompt(params: {
   modelUsed: string;
   providerUsed: string;
 }> {
-  if (params.preferGroq && isGroqConfigured()) {
+  if ((params.preferGroq || !resolveGeminiApiKey()) && isGroqConfigured()) {
     try {
       const groqRes = await callGroqJsonCompletion({
         systemInstruction: params.systemInstruction,
@@ -1056,7 +1056,8 @@ async function solveWithOpenAICompatible(
     );
   }
 
-  const chosenModel = input.modelId || cfg.defaultModel;
+  const chosenModel =
+    input.modelId && !input.modelId.startsWith('gemini-') ? input.modelId : cfg.defaultModel;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), input.timeoutMs ?? 35000);
   try {
@@ -1109,6 +1110,22 @@ async function solveWithOpenAICompatible(
   }
 }
 
+function resolveFallbackOpenAICompatibleProvider(): 'groq' | 'deepseek' | 'openai' | 'openrouter' | null {
+  if (isGroqConfigured()) return 'groq';
+  const candidates: Array<{ slug: 'deepseek' | 'openai' | 'openrouter'; env: string }> = [
+    { slug: 'deepseek', env: 'DEEPSEEK_API_KEY' },
+    { slug: 'openai', env: 'OPENAI_API_KEY' },
+    { slug: 'openrouter', env: 'OPENROUTER_API_KEY' },
+  ];
+  for (const c of candidates) {
+    const val = (process.env[c.env] || '').trim();
+    if (val.length >= 8 && !PLACEHOLDER_KEY_RE.test(val)) {
+      return c.slug;
+    }
+  }
+  return null;
+}
+
 export async function solveMCQWithAI(input: SolveMCQInput): Promise<SolvedMCQOutput> {
   try {
     if (
@@ -1123,15 +1140,23 @@ export async function solveMCQWithAI(input: SolveMCQInput): Promise<SolvedMCQOut
         deepseek: 'DEEPSEEK_API_KEY',
         openrouter: 'OPENROUTER_API_KEY',
       };
-      if (
-        (input.providerSlug === 'groq' && isGroqConfigured()) ||
-        (input.providerSlug !== 'groq' && process.env[envKeyMap[input.providerSlug]])
-      ) {
+      const altVal = (process.env[envKeyMap[input.providerSlug]] || '').trim();
+      const altReady =
+        input.providerSlug === 'groq'
+          ? isGroqConfigured()
+          : altVal.length >= 8 && !PLACEHOLDER_KEY_RE.test(altVal);
+      if (altReady) {
         return await solveWithOpenAICompatible(input, input.providerSlug);
       }
       // Graceful fallback to configured Gemini server key if alternate provider is not configured
       if (resolveGeminiApiKey()) {
         return await solveWithGemini({ ...input, providerSlug: 'gemini', modelId: 'gemini-3.5-flash-lite' });
+      }
+    }
+    if (!resolveGeminiApiKey()) {
+      const alt = resolveFallbackOpenAICompatibleProvider();
+      if (alt) {
+        return await solveWithOpenAICompatible({ ...input, modelId: '' }, alt);
       }
     }
     return await solveWithGemini(input);
@@ -1166,24 +1191,29 @@ export async function solveMCQChunkWithAI(
 ): Promise<Map<number, SolvedMCQOutput>> {
   if (input.items.length === 0) return new Map();
 
-  // For single-item chunks or Groq configured provider, handle cleanly
-  if (input.items.length === 1) {
-    const item = input.items[0];
-    const solved = await solveMCQWithAI({
-      ...input,
-      originalNumber: item.originalNumber,
-      originalText: item.originalText,
-      options: item.options,
-    });
-    return new Map([[item.questionId, solved]]);
+  // For single-item chunks or non-Gemini/Groq fallback when Gemini key is absent, handle cleanly
+  if (input.items.length === 1 || (!resolveGeminiApiKey() && !isGroqConfigured() && resolveFallbackOpenAICompatibleProvider())) {
+    const out = new Map<number, SolvedMCQOutput>();
+    for (const item of input.items) {
+      const solved = await solveMCQWithAI({
+        ...input,
+        originalNumber: item.originalNumber,
+        originalText: item.originalText,
+        options: item.options,
+      });
+      out.set(item.questionId, solved);
+    }
+    return out;
   }
 
-  // If Groq is explicitly chosen and configured, run fast chunk completion via Groq Llama 3.3 70B
-  const useGroqChunk = input.providerSlug === 'groq' && isGroqConfigured();
+  // Use Groq Llama 3.3 70B when explicitly selected or when Gemini key is unconfigured
+  const useGroqChunk = isGroqConfigured() && (input.providerSlug === 'groq' || !resolveGeminiApiKey());
 
   const ai = useGroqChunk ? null : getGeminiClient();
   const modelId = useGroqChunk
-    ? input.modelId || DEFAULT_GROQ_MODEL
+    ? input.modelId && !input.modelId.startsWith('gemini-')
+      ? input.modelId
+      : DEFAULT_GROQ_MODEL
     : VALID_GEMINI_MODELS.has(input.modelId)
       ? input.modelId
       : 'gemini-3.5-flash-lite';

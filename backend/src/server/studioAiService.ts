@@ -111,6 +111,18 @@ async function runGeminiJsonInteraction<T>(params: {
     primary === 'gemini-3.5-flash-lite' ? 'gemini-4-hydrogen' : 'gemini-3.5-flash-lite';
   const timeoutMs = params.timeoutMs ?? 55000;
 
+  if (!resolveGeminiApiKey() && typeof params.input === 'string' && isGroqConfigured()) {
+    const groqRes = await callGroqJsonCompletion({
+      systemInstruction: params.systemInstruction,
+      userPrompt: params.input,
+      modelId: DEFAULT_GROQ_MODEL,
+      timeoutMs: 30000,
+      temperature: 0.1,
+    });
+    const groqParsed = safeParseAIJson(groqRes.rawText);
+    if (groqParsed) return groqParsed as T;
+  }
+
   try {
     return await runSingleGeminiJsonCall<T>({
       model: primary,

@@ -595,15 +595,18 @@ adminRouter.get('/health', requireAuth, requirePermission('view_system_health'),
           usedBytes: Number(storageUsage[0]?.totalBytes ?? 0),
         },
       },
-      providers: providers.map((p) => ({
-        slug: p.slug,
-        displayName: p.displayName,
-        enabled: p.enabled,
-        keyConfigured: Boolean(process.env[p.envKeyName]),
-        status: process.env[p.envKeyName] ? p.lastHealthStatus : 'unconfigured',
-        lastError: p.lastError,
-        lastCheckedAt: p.lastHealthCheckedAt,
-      })),
+      providers: providers.map((p) => {
+        const keyInfo = maskEnvKey(p.envKeyName, p.slug);
+        return {
+          slug: p.slug,
+          displayName: p.displayName,
+          enabled: p.enabled,
+          keyConfigured: keyInfo.configured,
+          status: keyInfo.configured ? p.lastHealthStatus : 'unconfigured',
+          lastError: p.lastError,
+          lastCheckedAt: p.lastHealthCheckedAt,
+        };
+      }),
       recentErrors: failedAttempts,
     });
   } catch (error) {

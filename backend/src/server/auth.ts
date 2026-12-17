@@ -1,27 +1,27 @@
 import crypto from 'node:crypto';
 import type { Request, Response, NextFunction } from 'express';
-import { and, asc, eq } from 'drizzle-orm';
-import { db } from '../db/index.ts';
+import { eq } from 'drizzle-orm';
+import { db, isDatabaseConnectionError, isDatabaseSchemaMissingError } from '../db/index.ts';
 import { auditLogs, organizations, profiles, userLimits } from '../db/schema.ts';
 import { adminAuth } from '../lib/firebase-admin.ts';
 import { ensureDefaultOrganization } from './seed.ts';
 import { hasPermission, type Permission } from '../utils/permissions.ts';
 
-// Stable HMAC signing secret derived from runtime server environment (kept strictly in server memory)
-const SESSION_SECRET =
-  process.env['SESSION_SECRET'] ||
-  crypto
-    .createHmac('sha256', 'earthpuls-session-key-v1')
-    .update(
-      `${process.env['SQL_HOST'] || ''}:${process.env['SQL_DB_NAME'] || ''}:${
-        process.env['SQL_PASSWORD'] || process.env['GEMINI_API_KEY'] || process.pid
-      }`,
-    )
-    .digest('hex');
+// Stable HMAC signing secret read from server environment with an ephemeral in-memory random fallback
+const configuredSessionSecret =
+  process.env['SESSION_SECRET']?.trim() || process.env['AUTH_SESSION_SECRET']?.trim();
+
+if (!configuredSessionSecret && process.env['NODE_ENV'] === 'production') {
+  console.warn(
+    'Warning: SESSION_SECRET is not configured. Using an ephemeral runtime signing key; set SESSION_SECRET in .env to persist sessions across restarts.',
+  );
+}
+
+const SESSION_SECRET = configuredSessionSecret || crypto.randomBytes(32).toString('hex');
 
 export const SESSION_COOKIE_NAME = 'ep_session';
 
-function parseCookies(cookieHeader?: string): Record<string, string> {
+export function parseCookies(cookieHeader?: string): Record<string, string> {
   const result: Record<string, string> = {};
   if (!cookieHeader) return result;
   for (const part of cookieHeader.split(';')) {
@@ -74,6 +74,22 @@ export function hasValidSessionCookie(req: Request): boolean {
   const cookieToken = parseCookies(req.headers.cookie)[SESSION_COOKIE_NAME];
   if (!cookieToken) return false;
   return verifySessionToken(cookieToken) !== null;
+}
+
+export function extractRequestToken(req: Request): { token: string | null; source: 'header' | 'query' | 'cookie' | null } {
+  const authHeader = req.headers.authorization;
+  if (authHeader?.startsWith('Bearer ')) {
+    const token = authHeader.slice('Bearer '.length).trim();
+    if (token) return { token, source: 'header' };
+  }
+  if (typeof req.query.token === 'string' && req.query.token.trim()) {
+    return { token: req.query.token.trim(), source: 'query' };
+  }
+  const cookieToken = parseCookies(req.headers.cookie)[SESSION_COOKIE_NAME];
+  if (cookieToken) {
+    return { token: cookieToken, source: 'cookie' };
+  }
+  return { token: null, source: null };
 }
 
 export interface AuthenticatedProfile {
@@ -214,6 +230,16 @@ export function sanitizeProfile(row: typeof profiles.$inferSelect): Authenticate
   };
 }
 
+export async function resolveUserOrganization(organizationId: number): Promise<typeof organizations.$inferSelect | null> {
+  if (!Number.isInteger(organizationId) || organizationId <= 0) return null;
+  const [org] = await db
+    .select()
+    .from(organizations)
+    .where(eq(organizations.id, organizationId))
+    .limit(1);
+  return org ?? null;
+}
+
 export async function resolveOrProvisionFirebaseProfile(decoded: {
   uid: string;
   email?: string;
@@ -240,7 +266,7 @@ export async function resolveOrProvisionFirebaseProfile(decoded: {
       ? `+91 ${phoneDigits.slice(2, 7)} ${phoneDigits.slice(7)}`
       : rawPhone;
 
-  const org = await ensureDefaultOrganization();
+  const defaultOrg = await ensureDefaultOrganization();
   const superAdminEmail = (process.env['SUPER_ADMIN_EMAIL'] || '').toLowerCase().trim();
 
   // Check if user exists by uid or resolved email
@@ -266,7 +292,7 @@ export async function resolveOrProvisionFirebaseProfile(decoded: {
         displayName,
         avatarUrl: decoded.picture ?? null,
         role,
-        organizationId: org.id,
+        organizationId: defaultOrg.id,
         status: 'active',
         emailVerified: Boolean(decoded.email_verified || rawPhone),
       })
@@ -303,132 +329,189 @@ export async function resolveOrProvisionFirebaseProfile(decoded: {
     };
   }
 
+  if (activeUser.status !== 'active') {
+    return {
+      ok: false as const,
+      error: 'Your account is not active. Please contact your workspace administrator.',
+      status: 403 as const,
+    };
+  }
+
+  // Resolve the user's actual organization membership safely
+  const userOrg =
+    activeUser.organizationId === defaultOrg.id
+      ? defaultOrg
+      : await resolveUserOrganization(activeUser.organizationId);
+
+  if (!userOrg) {
+    return {
+      ok: false as const,
+      error: 'Workspace organization membership is missing for this account. Contact an administrator.',
+      status: 403 as const,
+    };
+  }
+
   return {
     ok: true as const,
     user: activeUser,
-    organization: org,
+    organization: userOrg,
     method: rawPhone && !rawEmail ? ('phone_otp' as const) : ('google' as const),
   };
 }
 
-export async function resolveDefaultWorkspaceAccess(): Promise<{
+let pendingDirectAccess: Promise<{
+  profile: AuthenticatedProfile;
+  organization: typeof organizations.$inferSelect;
+}> | null = null;
+
+async function resolveDirectWorkspaceAccess(): Promise<{
   profile: AuthenticatedProfile;
   organization: typeof organizations.$inferSelect;
 }> {
-  const org = await ensureDefaultOrganization();
-  let [user] = await db
-    .select()
-    .from(profiles)
-    .where(and(eq(profiles.role, 'super_admin'), eq(profiles.status, 'active')))
-    .orderBy(asc(profiles.id))
-    .limit(1);
+  if (!pendingDirectAccess) {
+    pendingDirectAccess = (async () => {
+      const org = await ensureDefaultOrganization();
+      const orgProfiles = await db
+        .select()
+        .from(profiles)
+        .where(eq(profiles.organizationId, org.id));
 
-  if (!user) {
-    [user] = await db
-      .select()
-      .from(profiles)
-      .where(eq(profiles.status, 'active'))
-      .orderBy(asc(profiles.id))
-      .limit(1);
+      let activeUser =
+        orgProfiles.find((p) => p.status === 'active' && p.role === 'super_admin') ??
+        orgProfiles.find((p) => p.status === 'active') ??
+        (await db.select().from(profiles).limit(1))[0];
+
+      if (!activeUser) {
+        const [created] = await db
+          .insert(profiles)
+          .values({
+            uid: 'workspace-operator',
+            email: 'admin@earthpuls.local',
+            fullName: 'Workspace Admin',
+            displayName: 'Workspace Admin',
+            role: 'super_admin',
+            organizationId: org.id,
+            status: 'active',
+            emailVerified: true,
+          })
+          .onConflictDoNothing({ target: profiles.email })
+          .returning();
+
+        activeUser =
+          created ??
+          (await db.select().from(profiles).where(eq(profiles.email, 'admin@earthpuls.local')).limit(1))[0];
+      }
+
+      if (!activeUser) {
+        throw new Error('Unable to resolve workspace profile.');
+      }
+
+      await ensureUserLimits(activeUser.id);
+      const userOrg =
+        activeUser.organizationId === org.id
+          ? org
+          : (await resolveUserOrganization(activeUser.organizationId)) ?? org;
+
+      return {
+        profile: sanitizeProfile(activeUser),
+        organization: userOrg,
+      };
+    })().finally(() => {
+      pendingDirectAccess = null;
+    });
   }
-
-  if (!user) {
-    const uid = `workspace_${crypto.randomBytes(8).toString('hex')}`;
-    const [created] = await db
-      .insert(profiles)
-      .values({
-        uid,
-        email: 'admin@earthpuls.local',
-        fullName: 'Workspace Admin',
-        displayName: 'Workspace Admin',
-        role: 'super_admin',
-        organizationId: org.id,
-        status: 'active',
-        emailVerified: true,
-      })
-      .returning();
-    user = created;
-    await ensureUserLimits(user.id);
-  }
-
-  return {
-    profile: sanitizeProfile(user),
-    organization: org,
-  };
+  return pendingDirectAccess;
 }
 
 export async function requireAuth(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
-  const authHeader = req.headers.authorization;
-  const queryToken = typeof req.query.token === 'string' ? req.query.token : undefined;
-  const cookieToken = parseCookies(req.headers.cookie)[SESSION_COOKIE_NAME];
-  const rawToken = authHeader?.startsWith('Bearer ')
-    ? authHeader.slice('Bearer '.length).trim()
-    : queryToken || cookieToken;
-
-  if (!rawToken) {
-    try {
-      const fallback = await resolveDefaultWorkspaceAccess();
-      req.profile = fallback.profile;
-      req.organization = fallback.organization;
-      next();
-    } catch (error) {
-      console.error('Default workspace access error:', error);
-      res.status(500).json({ error: 'Unable to initialize workspace.' });
-    }
-    return;
-  }
+  const { token: rawToken, source } = extractRequestToken(req);
 
   try {
+    if (!rawToken) {
+      const workspace = await resolveDirectWorkspaceAccess();
+      req.profile = workspace.profile;
+      req.organization = workspace.organization;
+      next();
+      return;
+    }
+
     // Path 1: Server-signed Earthpuls session token
     if (rawToken.startsWith('ep.')) {
       const payload = verifySessionToken(rawToken);
-      if (payload) {
-        const [user] = await db.select().from(profiles).where(eq(profiles.id, payload.userId)).limit(1);
-        if (user && user.sessionVersion === payload.sv && user.status !== 'suspended') {
-          const [org] = await db
-            .select()
-            .from(organizations)
-            .where(eq(organizations.id, user.organizationId))
-            .limit(1);
-
-          req.profile = sanitizeProfile(user);
-          req.organization = org;
-          next();
-          return;
-        }
+      if (!payload) {
+        if (source === 'cookie') clearSessionCookie(req, res);
+        res.status(401).json({ error: 'Session expired or invalid. Please sign in again.' });
+        return;
       }
-      const fallback = await resolveDefaultWorkspaceAccess();
-      req.profile = fallback.profile;
-      req.organization = fallback.organization;
+
+      const [user] = await db.select().from(profiles).where(eq(profiles.id, payload.userId)).limit(1);
+      if (!user || user.sessionVersion !== payload.sv) {
+        if (source === 'cookie') clearSessionCookie(req, res);
+        res.status(401).json({ error: 'Session is no longer valid. Please sign in again.' });
+        return;
+      }
+
+      if (user.status === 'suspended') {
+        res.status(403).json({ error: 'Your account has been suspended by an administrator.' });
+        return;
+      }
+
+      if (user.status !== 'active') {
+        res.status(403).json({ error: 'Your account is not active. Please contact an administrator.' });
+        return;
+      }
+
+      const org = await resolveUserOrganization(user.organizationId);
+      if (!org) {
+        res.status(403).json({
+          error: 'Workspace organization membership not found. Please contact an administrator.',
+        });
+        return;
+      }
+
+      req.profile = sanitizeProfile(user);
+      req.organization = org;
       next();
       return;
     }
 
     // Path 2: Firebase Auth ID token (Google Sign-In or Indian Mobile +91 OTP)
-    const decoded = await adminAuth.verifyIdToken(rawToken);
-    const resolved = await resolveOrProvisionFirebaseProfile(decoded);
-    if (resolved.ok) {
-      req.profile = sanitizeProfile(resolved.user);
-      req.organization = resolved.organization;
-      next();
+    let decoded;
+    try {
+      decoded = await adminAuth.verifyIdToken(rawToken);
+    } catch (verifyErr) {
+      const msg = verifyErr instanceof Error ? verifyErr.message : 'Invalid Firebase token.';
+      console.warn('Firebase token verification failed:', msg);
+      res.status(401).json({ error: 'Invalid or expired authentication token. Please sign in again.' });
       return;
     }
 
-    const fallback = await resolveDefaultWorkspaceAccess();
-    req.profile = fallback.profile;
-    req.organization = fallback.organization;
+    const resolved = await resolveOrProvisionFirebaseProfile(decoded);
+    if (!resolved.ok) {
+      res.status(resolved.status).json({ error: resolved.error });
+      return;
+    }
+
+    req.profile = sanitizeProfile(resolved.user);
+    req.organization = resolved.organization;
     next();
   } catch (error) {
-    console.warn('Auth token fallback to default workspace:', error instanceof Error ? error.message : error);
-    try {
-      const fallback = await resolveDefaultWorkspaceAccess();
-      req.profile = fallback.profile;
-      req.organization = fallback.organization;
-      next();
-    } catch (fallbackErr) {
-      console.error('Workspace fallback error:', fallbackErr);
-      res.status(500).json({ error: 'Unable to open workspace.' });
+    console.error('Authentication middleware error:', error);
+    if (isDatabaseSchemaMissingError(error)) {
+      res.status(503).json({
+        error: 'Database schema is not initialized. Please run database migrations.',
+        code: 'DB_UNINITIALIZED',
+      });
+      return;
     }
+    if (isDatabaseConnectionError(error)) {
+      res.status(503).json({
+        error: 'Database connection unavailable. Please verify DATABASE_URL and PostgreSQL service status.',
+        code: 'DB_UNAVAILABLE',
+      });
+      return;
+    }
+    res.status(500).json({ error: 'Authentication verification failed due to a server error.' });
   }
 }
 

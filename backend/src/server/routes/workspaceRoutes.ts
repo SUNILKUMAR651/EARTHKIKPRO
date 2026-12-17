@@ -3,7 +3,7 @@ import multer from 'multer';
 import { extractText } from 'unpdf';
 import { and, asc, desc, eq, gte, lte } from 'drizzle-orm';
 import { z } from 'zod';
-import { db } from '../../db/index.ts';
+import { db, isDatabaseConnectionError, isDatabaseSchemaMissingError } from '../../db/index.ts';
 import {
   batches,
   exportJobs,
@@ -28,6 +28,14 @@ const pdfUpload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 25 * 1024 * 1024 },
 });
+
+function toIsoDayKey(value: Date | string | null | undefined): string {
+  const date = value instanceof Date ? value : value ? new Date(value) : new Date();
+  if (Number.isNaN(date.getTime())) {
+    return new Date().toISOString().slice(0, 10);
+  }
+  return date.toISOString().slice(0, 10);
+}
 
 function resolveDateFilter(range: string, fromStr?: string, toStr?: string): { start: Date | null; end: Date | null } {
   const now = new Date();
@@ -110,17 +118,17 @@ workspaceRouter.get('/dashboard/analytics', requireAuth, async (req: AuthRequest
       ['queued', 'processing', 'paused'].includes(b.batch.status),
     ).length;
 
-    const totalApiRequests = orgUsage.reduce((acc, u) => acc + u.requestCount, 0);
-    const totalTokens = orgUsage.reduce((acc, u) => acc + u.totalTokens, 0);
+    const totalApiRequests = orgUsage.reduce((acc, u) => acc + (u.requestCount || 0), 0);
+    const totalTokens = orgUsage.reduce((acc, u) => acc + (u.totalTokens || 0), 0);
     const estimatedApiCost = Number(
-      orgUsage.reduce((acc, u) => acc + u.estimatedCostUsd, 0).toFixed(4),
+      orgUsage.reduce((acc, u) => acc + (u.estimatedCostUsd || 0), 0).toFixed(4),
     );
 
-    const timedQuestions = orgQuestions.filter((q) => q.processingTimeMs > 0);
+    const timedQuestions = orgQuestions.filter((q) => (q.processingTimeMs || 0) > 0);
     const avgProcessingMs =
       timedQuestions.length > 0
         ? Math.round(
-            timedQuestions.reduce((acc, q) => acc + q.processingTimeMs, 0) / timedQuestions.length,
+            timedQuestions.reduce((acc, q) => acc + (q.processingTimeMs || 0), 0) / timedQuestions.length,
           )
         : 0;
 
@@ -134,7 +142,7 @@ workspaceRouter.get('/dashboard/analytics', requireAuth, async (req: AuthRequest
       { date: string; completed: number; failed: number; total: number; costUsd: number; avgMs: number; msSum: number; msCount: number }
     >();
     for (const q of orgQuestions) {
-      const key = q.createdAt.toISOString().slice(0, 10);
+      const key = toIsoDayKey(q.createdAt);
       const entry = dayMap.get(key) ?? {
         date: key,
         completed: 0,
@@ -148,14 +156,14 @@ workspaceRouter.get('/dashboard/analytics', requireAuth, async (req: AuthRequest
       entry.total++;
       if (q.processingStatus === 'completed' || q.processingStatus === 'needs_review') entry.completed++;
       if (q.processingStatus === 'failed') entry.failed++;
-      if (q.processingTimeMs > 0) {
-        entry.msSum += q.processingTimeMs;
+      if ((q.processingTimeMs || 0) > 0) {
+        entry.msSum += q.processingTimeMs || 0;
         entry.msCount++;
       }
       dayMap.set(key, entry);
     }
     for (const u of orgUsage) {
-      const key = u.createdAt.toISOString().slice(0, 10);
+      const key = toIsoDayKey(u.createdAt);
       const entry = dayMap.get(key) ?? {
         date: key,
         completed: 0,
@@ -166,7 +174,7 @@ workspaceRouter.get('/dashboard/analytics', requireAuth, async (req: AuthRequest
         msSum: 0,
         msCount: 0,
       };
-      entry.costUsd = Number((entry.costUsd + u.estimatedCostUsd).toFixed(5));
+      entry.costUsd = Number((entry.costUsd + (u.estimatedCostUsd || 0)).toFixed(5));
       dayMap.set(key, entry);
     }
 
@@ -184,16 +192,17 @@ workspaceRouter.get('/dashboard/analytics', requireAuth, async (req: AuthRequest
     // Provider breakdown
     const providerMap = new Map<string, { provider: string; requests: number; tokens: number; costUsd: number }>();
     for (const u of orgUsage) {
-      const p = providerMap.get(u.providerSlug) ?? {
-        provider: u.providerSlug,
+      const slug = u.providerSlug || 'unknown';
+      const p = providerMap.get(slug) ?? {
+        provider: slug,
         requests: 0,
         tokens: 0,
         costUsd: 0,
       };
-      p.requests += u.requestCount;
-      p.tokens += u.totalTokens;
-      p.costUsd = Number((p.costUsd + u.estimatedCostUsd).toFixed(5));
-      providerMap.set(u.providerSlug, p);
+      p.requests += u.requestCount || 0;
+      p.tokens += u.totalTokens || 0;
+      p.costUsd = Number((p.costUsd + (u.estimatedCostUsd || 0)).toFixed(5));
+      providerMap.set(slug, p);
     }
 
     // Team productivity
@@ -205,7 +214,7 @@ workspaceRouter.get('/dashboard/analytics', requireAuth, async (req: AuthRequest
       if (b.batch.createdBy && memberMap.has(b.batch.createdBy)) {
         const entry = memberMap.get(b.batch.createdBy)!;
         entry.batches++;
-        entry.questions += b.batch.totalQuestions;
+        entry.questions += b.batch.totalQuestions || 0;
       }
     }
 
@@ -234,6 +243,20 @@ workspaceRouter.get('/dashboard/analytics', requireAuth, async (req: AuthRequest
     });
   } catch (error) {
     console.error('Analytics error:', error);
+    if (isDatabaseSchemaMissingError(error)) {
+      res.status(503).json({
+        error: 'Database tables are missing. Run "npm run db:migrate" to initialize PostgreSQL.',
+        code: 'DB_UNINITIALIZED',
+      });
+      return;
+    }
+    if (isDatabaseConnectionError(error)) {
+      res.status(503).json({
+        error: 'PostgreSQL connection unavailable while loading analytics.',
+        code: 'DB_UNAVAILABLE',
+      });
+      return;
+    }
     res.status(500).json({ error: 'Failed to load analytics.' });
   }
 });

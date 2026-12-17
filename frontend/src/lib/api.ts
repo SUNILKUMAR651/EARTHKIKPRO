@@ -93,6 +93,18 @@ async function fetchWithGatewayRetry(
   return lastRes as Response;
 }
 
+export class ApiError extends Error {
+  status: number;
+  code?: string;
+
+  constructor(message: string, status: number, code?: string) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
 export async function apiFetch<T = unknown>(
   url: string,
   init: RequestInit = {},
@@ -116,16 +128,21 @@ export async function apiFetch<T = unknown>(
   const contentType = res.headers.get('content-type') || '';
 
   if (!res.ok) {
+    if (res.status === 401 && !PUBLIC_AUTH_ROUTES.has(url)) {
+      memorySessionToken = null;
+    }
     const currentOrigin = typeof window !== 'undefined' ? window.location.origin : '';
     let errMsg =
       res.status === 404
         ? formatMissingApiError(currentOrigin, API_BASE_URL)
         : `Request failed (${res.status})`;
+    let errCode: string | undefined;
     if (contentType.includes('application/json')) {
-      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      const body = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
       if (body.error) errMsg = body.error;
+      if (body.code) errCode = body.code;
     }
-    throw new Error(errMsg);
+    throw new ApiError(errMsg, res.status, errCode);
   }
 
   if (contentType.includes('application/json')) {
@@ -151,16 +168,20 @@ export async function apiDownload(
   });
 
   if (!res.ok) {
+    if (res.status === 401) {
+      memorySessionToken = null;
+    }
     const contentType = res.headers.get('content-type') || '';
     if (contentType.includes('application/json')) {
-      const err = (await res.json().catch(() => ({}))) as { error?: string };
-      throw new Error(err.error || 'Failed to generate export file.');
+      const err = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
+      throw new ApiError(err.error || 'Failed to generate export file.', res.status, err.code);
     }
     const currentOrigin = typeof window !== 'undefined' ? window.location.origin : '';
-    throw new Error(
+    throw new ApiError(
       res.status === 404
         ? formatMissingApiError(currentOrigin, API_BASE_URL)
         : `Failed to generate export file (${res.status}).`,
+      res.status,
     );
   }
 

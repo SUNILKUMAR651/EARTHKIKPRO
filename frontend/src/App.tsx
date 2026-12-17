@@ -1,12 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Bell, Menu, Moon, PlusCircle, Sun, X } from 'lucide-react';
+import { AlertTriangle, Bell, Menu, Moon, PlusCircle, RefreshCw, Sun, X } from 'lucide-react';
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth, logOutFirebase } from './lib/firebase.ts';
 import {
   loadUserPreferencesFromFirestore,
   syncUserPreferencesToFirestore,
 } from './lib/firestoreSync.ts';
-import { apiFetch, setSessionToken } from './lib/api.ts';
+import { ApiError, apiFetch, setSessionToken } from './lib/api.ts';
 import { Sidebar } from './components/Sidebar.tsx';
 import { OverviewPage } from './components/OverviewPage.tsx';
 import { NewBatchPage } from './components/NewBatchPage.tsx';
@@ -53,6 +53,7 @@ const PAGE_TITLES: Record<PageId, string> = {
 
 export default function App() {
   const [bootLoading, setBootLoading] = useState(true);
+  const [bootError, setBootError] = useState<{ message: string; code?: string } | null>(null);
   const [organization, setOrganization] = useState<Organization>({
     id: 1,
     name: 'Earthpuls',
@@ -105,6 +106,7 @@ export default function App() {
 
   const hydrateSession = useCallback(async () => {
     const gen = ++authGenRef.current;
+    setBootError(null);
     try {
       const me = await apiFetch<{
         profile: UserProfile;
@@ -115,27 +117,20 @@ export default function App() {
       setProfile(me.profile);
       if (me.organization) setOrganization(me.organization);
       setUnreadCount(me.unreadNotifications || 0);
-    } catch {
-      // Fallback workspace profile if API temporarily unavailable during startup
+    } catch (err) {
       if (gen !== authGenRef.current) return;
-      setProfile({
-        id: 1,
-        uid: 'workspace-admin',
-        email: 'admin@earthpuls.local',
-        fullName: 'Workspace Admin',
-        displayName: 'Workspace Admin',
-        avatarUrl: null,
-        role: 'super_admin',
-        organizationId: 1,
-        status: 'active',
-        mustChangePassword: false,
-        emailVerified: true,
-        sessionVersion: 1,
-        preferencesJson: {},
-        notificationPrefsJson: {},
+      setProfile(null);
+      setBootError({
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Unable to initialize workspace. Please verify server and PostgreSQL availability.',
+        code: err instanceof ApiError ? err.code : undefined,
       });
     } finally {
-      setBootLoading(false);
+      if (gen === authGenRef.current) {
+        setBootLoading(false);
+      }
     }
   }, []);
 
@@ -163,6 +158,8 @@ export default function App() {
 
   const handleSignOut = async () => {
     setSessionToken(null);
+    setUnreadCount(0);
+    setBootError(null);
     setActivePage('overview');
     setActiveBatchId(null);
     try {
@@ -241,11 +238,52 @@ export default function App() {
     );
   }
 
-  if (bootLoading || !profile) {
+  if (bootLoading) {
     return (
       <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#0F172A] flex items-center justify-center">
         <div className="text-sm font-medium text-slate-600 dark:text-slate-400">
           Loading {organization.name}...
+        </div>
+      </div>
+    );
+  }
+
+  if (bootError || !profile) {
+    return (
+      <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#0F172A] flex items-center justify-center p-6">
+        <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4 shadow-xs">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-red-50 dark:bg-red-950/50 text-red-600 dark:text-red-400 flex items-center justify-center shrink-0">
+              <AlertTriangle className="w-5 h-5" />
+            </div>
+            <div>
+              <h1 className="text-lg font-bold text-slate-900 dark:text-white">
+                Unable to initialize workspace
+              </h1>
+              <p className="text-sm text-slate-600 dark:text-slate-400 mt-1 leading-relaxed">
+                {bootError?.message || 'Unable to connect to workspace API.'}
+              </p>
+              {bootError?.code && (
+                <p className="text-xs font-mono text-slate-500 dark:text-slate-400 mt-2">
+                  Error code: {bootError.code}
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3 pt-2">
+            <button
+              type="button"
+              onClick={() => {
+                setBootLoading(true);
+                void hydrateSession();
+              }}
+              className="flex-1 py-2.5 px-4 rounded-xl bg-[#0D9488] hover:bg-teal-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            >
+              <RefreshCw className="w-4 h-4" />
+              <span>Retry Connection</span>
+            </button>
+          </div>
         </div>
       </div>
     );

@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { asc, eq } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import {
   aiModels,
@@ -231,9 +231,24 @@ export const DEFAULT_AI_MODELS = [
   },
 ];
 
-export async function ensureDefaultOrganization() {
-  const existing = await db.select().from(organizations).where(eq(organizations.slug, 'earthpuls')).limit(1);
-  let org = existing[0];
+let pendingEnsureOrg: Promise<typeof organizations.$inferSelect> | null = null;
+
+async function ensureDefaultOrganizationInternal(): Promise<typeof organizations.$inferSelect> {
+  // Reuse the default 'earthpuls' org or any existing primary org to prevent duplicate organizations
+  let [org] = await db
+    .select()
+    .from(organizations)
+    .where(eq(organizations.slug, 'earthpuls'))
+    .limit(1);
+
+  if (!org) {
+    [org] = await db
+      .select()
+      .from(organizations)
+      .orderBy(asc(organizations.id))
+      .limit(1);
+  }
+
   if (!org) {
     const inserted = await db
       .insert(organizations)
@@ -244,22 +259,25 @@ export async function ensureDefaultOrganization() {
         primaryColor: '#0D9488',
         watermarkText: 'Earthpuls',
       })
-      .onConflictDoNothing()
+      .onConflictDoNothing({ target: organizations.slug })
       .returning();
-    org = inserted[0] ?? (await db.select().from(organizations).where(eq(organizations.slug, 'earthpuls')).limit(1))[0];
+
+    org =
+      inserted[0] ??
+      (await db.select().from(organizations).where(eq(organizations.slug, 'earthpuls')).limit(1))[0] ??
+      (await db.select().from(organizations).orderBy(asc(organizations.id)).limit(1))[0];
   }
 
-  // Ensure AI models catalog exists
-  for (const m of DEFAULT_AI_MODELS) {
-    await db
-      .insert(aiModels)
-      .values(m)
-      .onConflictDoNothing();
+  if (!org) {
+    throw new Error('Failed to resolve or initialize default workspace organization.');
   }
 
-  // Ensure default providers for organization (idempotently inserts newly added providers like groq & cloudflare)
+  // Ensure AI models catalog exists (batched idempotent insert)
+  await db.insert(aiModels).values(DEFAULT_AI_MODELS).onConflictDoNothing();
+
+  // Ensure default providers for organization (idempotently inserts newly added providers)
   const existingProviders = await db
-    .select()
+    .select({ slug: apiProviders.slug })
     .from(apiProviders)
     .where(eq(apiProviders.organizationId, org.id));
 
@@ -390,9 +408,10 @@ export async function ensureDefaultOrganization() {
 
   // Ensure default prompt templates
   const existingPrompts = await db
-    .select()
+    .select({ id: promptTemplates.id })
     .from(promptTemplates)
-    .where(eq(promptTemplates.organizationId, org.id));
+    .where(eq(promptTemplates.organizationId, org.id))
+    .limit(1);
 
   if (existingPrompts.length === 0) {
     for (const tpl of DEFAULT_PROMPT_TEMPLATES) {
@@ -422,9 +441,10 @@ export async function ensureDefaultOrganization() {
 
   // Ensure default export templates
   const existingExports = await db
-    .select()
+    .select({ id: exportTemplates.id })
     .from(exportTemplates)
-    .where(eq(exportTemplates.organizationId, org.id));
+    .where(eq(exportTemplates.organizationId, org.id))
+    .limit(1);
 
   if (existingExports.length === 0) {
     await db.insert(exportTemplates).values([
@@ -486,4 +506,13 @@ export async function ensureDefaultOrganization() {
   }
 
   return org;
+}
+
+export async function ensureDefaultOrganization() {
+  if (!pendingEnsureOrg) {
+    pendingEnsureOrg = ensureDefaultOrganizationInternal().finally(() => {
+      pendingEnsureOrg = null;
+    });
+  }
+  return pendingEnsureOrg;
 }

@@ -31,13 +31,14 @@ import {
   validateOtpCode,
   type FirebaseErrorCategory,
 } from '../utils/phoneAuth.ts';
-import type { UserProfile } from '../types/app.ts';
+import type { Organization, UserProfile } from '../types/app.ts';
 
 interface AuthGateProps {
   needsBootstrap: boolean;
   orgName: string;
   orgTagline: string;
-  onAuthenticated: (profile: UserProfile) => void;
+  initialError?: string | null;
+  onAuthenticated: (profile: UserProfile, organization?: Organization) => void;
 }
 
 type AuthMode = 'bootstrap' | 'login' | 'register' | 'forgot' | 'reset';
@@ -47,6 +48,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
   needsBootstrap,
   orgName,
   orgTagline,
+  initialError,
   onAuthenticated,
 }) => {
   const [mode, setMode] = useState<AuthMode>(needsBootstrap ? 'bootstrap' : 'login');
@@ -72,10 +74,24 @@ export const AuthGate: React.FC<AuthGateProps> = ({
   // Request status state
   const [submitting, setSubmitting] = useState(false);
   const [googleBusy, setGoogleBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(initialError || null);
   const [errorCategory, setErrorCategory] = useState<FirebaseErrorCategory | null>(null);
   const [copiedDomain, setCopiedDomain] = useState(false);
   const [info, setInfo] = useState<string | null>(null);
+
+  useEffect(() => {
+    setMode((prev) => {
+      if (needsBootstrap && prev === 'login') return 'bootstrap';
+      if (!needsBootstrap && prev === 'bootstrap') return 'login';
+      return prev;
+    });
+  }, [needsBootstrap]);
+
+  useEffect(() => {
+    if (initialError) {
+      setError(initialError);
+    }
+  }, [initialError]);
 
   const currentHostname = typeof window !== 'undefined' ? window.location.hostname : '';
 
@@ -117,22 +133,28 @@ export const AuthGate: React.FC<AuthGateProps> = ({
 
   const exchangeFirebaseIdToken = async (idToken: string, isBootstrap: boolean) => {
     if (isBootstrap) {
-      const res = await apiFetch<{ token: string; profile: UserProfile }>('/api/auth/bootstrap-google', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${idToken}` },
-        body: JSON.stringify({ organizationName }),
-      });
+      const res = await apiFetch<{ token: string; profile: UserProfile; organization?: Organization }>(
+        '/api/auth/bootstrap-google',
+        {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${idToken}` },
+          body: JSON.stringify({ organizationName }),
+        },
+      );
       setSessionToken(res.token);
-      onAuthenticated(res.profile);
+      onAuthenticated(res.profile, res.organization);
       return;
     }
 
-    const res = await apiFetch<{ token: string; profile: UserProfile }>('/api/auth/firebase-session', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${idToken}` },
-    });
+    const res = await apiFetch<{ token: string; profile: UserProfile; organization?: Organization }>(
+      '/api/auth/firebase-session',
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${idToken}` },
+      },
+    );
     setSessionToken(res.token);
-    onAuthenticated(res.profile);
+    onAuthenticated(res.profile, res.organization);
   };
 
   const handleGoogleSignIn = async () => {
@@ -224,31 +246,40 @@ export const AuthGate: React.FC<AuthGateProps> = ({
 
     try {
       if (mode === 'bootstrap') {
-        const res = await apiFetch<{ token: string; profile: UserProfile }>('/api/auth/bootstrap', {
-          method: 'POST',
-          body: JSON.stringify({ fullName, email, password, organizationName }),
-        });
+        const res = await apiFetch<{ token: string; profile: UserProfile; organization?: Organization }>(
+          '/api/auth/bootstrap',
+          {
+            method: 'POST',
+            body: JSON.stringify({ fullName, email, password, organizationName }),
+          },
+        );
         setSessionToken(res.token);
-        onAuthenticated(res.profile);
+        onAuthenticated(res.profile, res.organization);
       } else if (mode === 'login') {
-        const res = await apiFetch<{ token: string; profile: UserProfile }>('/api/auth/login', {
-          method: 'POST',
-          body: JSON.stringify({ email: email.trim().toLowerCase(), password, rememberMe }),
-        });
+        const res = await apiFetch<{ token: string; profile: UserProfile; organization?: Organization }>(
+          '/api/auth/login',
+          {
+            method: 'POST',
+            body: JSON.stringify({ email: email.trim().toLowerCase(), password, rememberMe }),
+          },
+        );
         setSessionToken(res.token);
-        onAuthenticated(res.profile);
+        onAuthenticated(res.profile, res.organization);
       } else if (mode === 'register') {
-        const res = await apiFetch<{ token: string; profile: UserProfile }>('/api/auth/register', {
-          method: 'POST',
-          body: JSON.stringify({
-            fullName,
-            email,
-            password,
-            inviteToken: inviteToken.trim() || undefined,
-          }),
-        });
+        const res = await apiFetch<{ token: string; profile: UserProfile; organization?: Organization }>(
+          '/api/auth/register',
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              fullName,
+              email,
+              password,
+              inviteToken: inviteToken.trim() || undefined,
+            }),
+          },
+        );
         setSessionToken(res.token);
-        onAuthenticated(res.profile);
+        onAuthenticated(res.profile, res.organization);
       } else if (mode === 'forgot') {
         const res = await apiFetch<{ message: string }>('/api/auth/forgot-password', {
           method: 'POST',

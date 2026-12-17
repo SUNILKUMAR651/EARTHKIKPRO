@@ -1,22 +1,24 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
-import { and, eq, gt, isNull } from 'drizzle-orm';
+import { and, eq, gt, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { db } from '../../db/index.ts';
+import { db, isDatabaseConnectionError, isDatabaseSchemaMissingError } from '../../db/index.ts';
 import { invitations, notifications, organizations, passwordResets, profiles, userLimits } from '../../db/schema.ts';
 import {
   type AuthRequest,
   clearSessionCookie,
   ensureUserLimits,
+  extractRequestToken,
   hashPassword,
-  hasValidSessionCookie,
   logAudit,
   requireAuth,
   resolveOrProvisionFirebaseProfile,
+  resolveUserOrganization,
   sanitizeProfile,
   setSessionCookie,
   signSessionToken,
   verifyPassword,
+  verifySessionToken,
 } from '../auth.ts';
 import { adminAuth } from '../../lib/firebase-admin.ts';
 import { ensureDefaultOrganization } from '../seed.ts';
@@ -43,12 +45,38 @@ const registerSchema = z.object({
   inviteToken: z.string().optional(),
 });
 
-authRouter.get('/status', async (_req, res) => {
+authRouter.get('/status', async (req, res) => {
   try {
     const org = await ensureDefaultOrganization();
+    const existingSuperAdmins = await db
+      .select({ id: profiles.id })
+      .from(profiles)
+      .where(eq(profiles.role, 'super_admin'))
+      .limit(1);
+
+    let authenticated = false;
+    const { token } = extractRequestToken(req);
+    if (token && token.startsWith('ep.')) {
+      const payload = verifySessionToken(token);
+      if (payload) {
+        const [user] = await db
+          .select({
+            id: profiles.id,
+            sessionVersion: profiles.sessionVersion,
+            status: profiles.status,
+          })
+          .from(profiles)
+          .where(eq(profiles.id, payload.userId))
+          .limit(1);
+        if (user && user.sessionVersion === payload.sv && user.status === 'active') {
+          authenticated = true;
+        }
+      }
+    }
+
     res.json({
-      needsBootstrap: false,
-      authenticated: true,
+      needsBootstrap: existingSuperAdmins.length === 0,
+      authenticated,
       organization: {
         name: org.name,
         tagline: org.tagline,
@@ -57,6 +85,20 @@ authRouter.get('/status', async (_req, res) => {
     });
   } catch (error) {
     console.error('Auth status check error:', error);
+    if (isDatabaseSchemaMissingError(error)) {
+      res.status(503).json({
+        error: 'Database tables are missing. Run "npm run db:migrate" to initialize PostgreSQL.',
+        code: 'DB_UNINITIALIZED',
+      });
+      return;
+    }
+    if (isDatabaseConnectionError(error)) {
+      res.status(503).json({
+        error: 'Cannot connect to PostgreSQL database. Verify DATABASE_URL and database availability.',
+        code: 'DB_UNAVAILABLE',
+      });
+      return;
+    }
     res.status(500).json({ error: 'Unable to check workspace status.' });
   }
 });
@@ -70,7 +112,7 @@ authRouter.post('/bootstrap', async (req, res) => {
     }
 
     const email = parsed.data.email.toLowerCase().trim();
-    const org = await ensureDefaultOrganization();
+    let org = await ensureDefaultOrganization();
 
     const result = await db.transaction(async (tx) => {
       const existingAdmins = await tx
@@ -84,14 +126,16 @@ authRouter.post('/bootstrap', async (req, res) => {
       }
 
       if (parsed.data.organizationName?.trim()) {
-        await tx
+        const [updatedOrg] = await tx
           .update(organizations)
           .set({
             name: parsed.data.organizationName.trim(),
             watermarkText: parsed.data.organizationName.trim(),
             updatedAt: new Date(),
           })
-          .where(eq(organizations.id, org.id));
+          .where(eq(organizations.id, org.id))
+          .returning();
+        if (updatedOrg) org = updatedOrg;
       }
 
       const passwordHash = await hashPassword(parsed.data.password);
@@ -123,7 +167,7 @@ authRouter.post('/bootstrap', async (req, res) => {
         monthlyApiBudgetUsd: 1000,
       });
 
-      return { locked: false as const, profile: created };
+      return { locked: false as const, profile: created, organization: org };
     });
 
     if (result.locked) {
@@ -141,7 +185,7 @@ authRouter.post('/bootstrap', async (req, res) => {
     });
 
     await logAudit({
-      organizationId: org.id,
+      organizationId: result.organization.id,
       userId: result.profile.id,
       action: 'super_admin_bootstrap',
       entityType: 'profile',
@@ -154,6 +198,7 @@ authRouter.post('/bootstrap', async (req, res) => {
     res.status(201).json({
       token,
       profile: sanitizeProfile(result.profile),
+      organization: result.organization,
     });
   } catch (error) {
     console.error('Bootstrap error:', error);
@@ -170,14 +215,22 @@ authRouter.post('/bootstrap-google', async (req, res) => {
       return;
     }
 
-    const decoded = await adminAuth.verifyIdToken(idToken);
+    let decoded;
+    try {
+      decoded = await adminAuth.verifyIdToken(idToken);
+    } catch (verifyErr) {
+      console.warn('Google bootstrap token verification failed:', verifyErr instanceof Error ? verifyErr.message : verifyErr);
+      res.status(401).json({ error: 'Invalid or expired Google sign-in token.' });
+      return;
+    }
+
     const email = (decoded.email ?? '').toLowerCase().trim();
     if (!email) {
       res.status(400).json({ error: 'Google account is missing a verified email address.' });
       return;
     }
 
-    const org = await ensureDefaultOrganization();
+    let org = await ensureDefaultOrganization();
     const orgNameInput = typeof req.body?.organizationName === 'string' ? req.body.organizationName.trim() : '';
 
     const result = await db.transaction(async (tx) => {
@@ -192,14 +245,16 @@ authRouter.post('/bootstrap-google', async (req, res) => {
       }
 
       if (orgNameInput.length >= 2) {
-        await tx
+        const [updatedOrg] = await tx
           .update(organizations)
           .set({
             name: orgNameInput,
             watermarkText: orgNameInput,
             updatedAt: new Date(),
           })
-          .where(eq(organizations.id, org.id));
+          .where(eq(organizations.id, org.id))
+          .returning();
+        if (updatedOrg) org = updatedOrg;
       }
 
       const displayName = decoded.name || email.split('@')[0];
@@ -229,7 +284,7 @@ authRouter.post('/bootstrap-google', async (req, res) => {
         monthlyApiBudgetUsd: 1000,
       });
 
-      return { locked: false as const, profile: created };
+      return { locked: false as const, profile: created, organization: org };
     });
 
     if (result.locked) {
@@ -247,7 +302,7 @@ authRouter.post('/bootstrap-google', async (req, res) => {
     });
 
     await logAudit({
-      organizationId: org.id,
+      organizationId: result.organization.id,
       userId: result.profile.id,
       action: 'super_admin_bootstrap_google',
       entityType: 'profile',
@@ -260,6 +315,7 @@ authRouter.post('/bootstrap-google', async (req, res) => {
     res.status(201).json({
       token,
       profile: sanitizeProfile(result.profile),
+      organization: result.organization,
     });
   } catch (error) {
     console.error('Google bootstrap error:', error);
@@ -276,7 +332,15 @@ authRouter.post('/firebase-session', async (req, res) => {
       return;
     }
 
-    const decoded = await adminAuth.verifyIdToken(idToken);
+    let decoded;
+    try {
+      decoded = await adminAuth.verifyIdToken(idToken);
+    } catch (verifyErr) {
+      console.warn('Firebase token verification failed:', verifyErr instanceof Error ? verifyErr.message : verifyErr);
+      res.status(401).json({ error: 'Unable to verify Firebase sign-in token. Please try signing in again.' });
+      return;
+    }
+
     const resolved = await resolveOrProvisionFirebaseProfile(decoded);
     if (!resolved.ok) {
       res.status(resolved.status).json({ error: resolved.error });
@@ -311,7 +375,14 @@ authRouter.post('/firebase-session', async (req, res) => {
     });
   } catch (error) {
     console.error('Firebase session exchange error:', error);
-    res.status(401).json({ error: 'Unable to verify Firebase sign-in token. Please try signing in again.' });
+    if (isDatabaseSchemaMissingError(error)) {
+      res.status(503).json({
+        error: 'Database schema is not initialized. Run "npm run db:migrate".',
+        code: 'DB_UNINITIALIZED',
+      });
+      return;
+    }
+    res.status(500).json({ error: 'Failed to initialize user session.' });
   }
 });
 
@@ -336,9 +407,20 @@ authRouter.post('/login', async (req, res) => {
       return;
     }
 
+    if (user.status !== 'active') {
+      res.status(403).json({ error: 'This account is not active. Contact your administrator.' });
+      return;
+    }
+
     const valid = await verifyPassword(parsed.data.password, user.passwordHash);
     if (!valid) {
       res.status(401).json({ error: 'Invalid email or password.' });
+      return;
+    }
+
+    const org = await resolveUserOrganization(user.organizationId);
+    if (!org) {
+      res.status(403).json({ error: 'Workspace organization membership not found for this account.' });
       return;
     }
 
@@ -366,6 +448,7 @@ authRouter.post('/login', async (req, res) => {
     res.json({
       token,
       profile: sanitizeProfile(user),
+      organization: org,
     });
   } catch (error) {
     console.error('Login error:', error);
@@ -388,7 +471,7 @@ authRouter.post('/register', async (req, res) => {
       return;
     }
 
-    const org = await ensureDefaultOrganization();
+    let org = await ensureDefaultOrganization();
     let assignedRole = 'member'; // Public registrants NEVER automatically get admin privileges
     let invitationId: number | null = null;
 
@@ -412,6 +495,10 @@ authRouter.post('/register', async (req, res) => {
       if (invite.email.toLowerCase() !== email) {
         res.status(400).json({ error: 'This invitation was issued for a different email address.' });
         return;
+      }
+      const inviteOrg = await resolveUserOrganization(invite.organizationId);
+      if (inviteOrg) {
+        org = inviteOrg;
       }
       assignedRole = invite.role;
       invitationId = invite.id;
@@ -465,6 +552,7 @@ authRouter.post('/register', async (req, res) => {
     res.status(201).json({
       token,
       profile: sanitizeProfile(created),
+      organization: org,
     });
   } catch (error) {
     console.error('Register error:', error);
@@ -569,18 +657,19 @@ authRouter.post('/reset-password', async (req, res) => {
 authRouter.get('/me', requireAuth, async (req: AuthRequest, res) => {
   try {
     const profile = req.profile!;
+    const organization = req.organization!;
     await ensureUserLimits(profile.id);
     const [limits] = await db.select().from(userLimits).where(eq(userLimits.userId, profile.id)).limit(1);
-    const unread = await db
-      .select({ id: notifications.id })
+    const [unreadCountRow] = await db
+      .select({ count: sql<number>`count(*)::int` })
       .from(notifications)
       .where(and(eq(notifications.userId, profile.id), eq(notifications.isRead, false)));
 
     res.json({
       profile,
-      organization: req.organization,
-      limits,
-      unreadNotifications: unread.length,
+      organization,
+      limits: limits ?? null,
+      unreadNotifications: Number(unreadCountRow?.count ?? 0),
     });
   } catch (error) {
     console.error('Profile fetch error:', error);

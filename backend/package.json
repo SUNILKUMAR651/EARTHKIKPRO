@@ -6,6 +6,9 @@
   "scripts": {
     "dev": "tsx watch server.ts",
     "start": "node server.ts",
+    "db:check": "tsx src/db/check.ts",
+    "db:migrate": "tsx src/db/migrate.ts",
+    "db:generate": "drizzle-kit generate --config=src/db/drizzle.config.ts",
     "db:push": "drizzle-kit push --config=src/db/drizzle.config.ts",
     "lint": "tsc --noEmit",
     "test": "tsx --test src/server/exporters.test.ts"

@@ -18,13 +18,15 @@ declare global {
   }
 }
 
+const env = import.meta.env || {};
+
 export const firebaseConfig = {
-  apiKey: 'AIzaSyBxPaQw_EUB5dPVEnfDvrp0JsGReIvC9vo',
-  authDomain: 'earthkikpro.firebaseapp.com',
-  projectId: 'earthkikpro',
-  storageBucket: 'earthkikpro.firebasestorage.app',
-  messagingSenderId: '418844022607',
-  appId: '1:418844022607:web:8fbad2b773891d080fd73a',
+  apiKey: (env.VITE_FIREBASE_API_KEY as string | undefined) || 'AIzaSyBxPaQw_EUB5dPVEnfDvrp0JsGReIvC9vo',
+  authDomain: (env.VITE_FIREBASE_AUTH_DOMAIN as string | undefined) || 'earthkikpro.firebaseapp.com',
+  projectId: (env.VITE_FIREBASE_PROJECT_ID as string | undefined) || 'earthkikpro',
+  storageBucket: (env.VITE_FIREBASE_STORAGE_BUCKET as string | undefined) || 'earthkikpro.firebasestorage.app',
+  messagingSenderId: (env.VITE_FIREBASE_MESSAGING_SENDER_ID as string | undefined) || '418844022607',
+  appId: (env.VITE_FIREBASE_APP_ID as string | undefined) || '1:418844022607:web:8fbad2b773891d080fd73a',
 };
 
 // Initialize Firebase

@@ -9,6 +9,7 @@ import {
   verifySessionToken,
   type AuthRequest,
 } from './auth.ts';
+import { resolveGeminiApiKey } from './aiService.ts';
 
 function createMockResponse() {
   let statusCode = 200;
@@ -144,5 +145,33 @@ describe('Authentication & RBAC enforcement', () => {
 
     assert.equal(nextCalled, false);
     assert.equal(mock.getStatus(), 403);
+  });
+});
+
+describe('Gemini API key resolution', () => {
+  it('ignores placeholder values and falls back across GEMINI_API_KEY, GOOGLE_API_KEY, and GOOGLE_GENAI_API_KEY', () => {
+    const prevGemini = process.env['GEMINI_API_KEY'];
+    const prevGoogle = process.env['GOOGLE_API_KEY'];
+    const prevGenai = process.env['GOOGLE_GENAI_API_KEY'];
+    try {
+      process.env['GEMINI_API_KEY'] = 'MY_GEMINI_API_KEY';
+      process.env['GOOGLE_API_KEY'] = '  AIzaSyTestFallbackKey12345  ';
+      delete process.env['GOOGLE_GENAI_API_KEY'];
+      assert.equal(resolveGeminiApiKey(), 'AIzaSyTestFallbackKey12345');
+
+      delete process.env['GOOGLE_API_KEY'];
+      process.env['GOOGLE_GENAI_API_KEY'] = 'short';
+      assert.equal(resolveGeminiApiKey(), null);
+
+      process.env['GOOGLE_GENAI_API_KEY'] = 'AIzaSyGenaiKey987654321';
+      assert.equal(resolveGeminiApiKey(), 'AIzaSyGenaiKey987654321');
+    } finally {
+      if (prevGemini === undefined) delete process.env['GEMINI_API_KEY'];
+      else process.env['GEMINI_API_KEY'] = prevGemini;
+      if (prevGoogle === undefined) delete process.env['GOOGLE_API_KEY'];
+      else process.env['GOOGLE_API_KEY'] = prevGoogle;
+      if (prevGenai === undefined) delete process.env['GOOGLE_GENAI_API_KEY'];
+      else process.env['GOOGLE_GENAI_API_KEY'] = prevGenai;
+    }
   });
 });

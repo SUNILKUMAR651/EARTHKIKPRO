@@ -1,4 +1,4 @@
-import 'dotenv/config';
+import '../lib/loadEnv.ts';
 import { pool, REQUIRED_SCHEMA_TABLES, verifyDatabaseSchema } from './index.ts';
 
 async function main() {

@@ -1,4 +1,4 @@
-import 'dotenv/config';
+import '../lib/loadEnv.ts';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { drizzle } from 'drizzle-orm/node-postgres';

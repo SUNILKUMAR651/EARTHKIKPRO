@@ -1,4 +1,4 @@
-import 'dotenv/config';
+import './src/lib/loadEnv.ts';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';

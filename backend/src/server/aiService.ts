@@ -42,12 +42,30 @@ const VALID_GEMINI_MODELS = new Set([
   'gemini-3.5-flash-lite',
 ]);
 
+const PLACEHOLDER_KEY_RE = /^(MY_|YOUR_|PLACEHOLDER|REPLACE_)/i;
+
+export function resolveGeminiApiKey(): string | null {
+  const candidates = [
+    process.env['GEMINI_API_KEY'],
+    process.env['GOOGLE_API_KEY'],
+    process.env['GOOGLE_GENAI_API_KEY'],
+  ];
+  for (const raw of candidates) {
+    const trimmed = raw?.trim();
+    if (!trimmed || trimmed.length < 8 || PLACEHOLDER_KEY_RE.test(trimmed)) {
+      continue;
+    }
+    return trimmed;
+  }
+  return null;
+}
+
 function getGeminiClient(): GoogleGenAI {
-  const apiKey = process.env['GEMINI_API_KEY'];
+  const apiKey = resolveGeminiApiKey();
   if (!apiKey) {
     throw new AIProviderError(
       'unconfigured',
-      'Google Gemini API key is not configured in server secrets.',
+      'Google Gemini API key is not configured. Set GEMINI_API_KEY in AI Studio Secrets or in your server .env file and restart the server.',
       false,
     );
   }
@@ -1112,7 +1130,7 @@ export async function solveMCQWithAI(input: SolveMCQInput): Promise<SolvedMCQOut
         return await solveWithOpenAICompatible(input, input.providerSlug);
       }
       // Graceful fallback to configured Gemini server key if alternate provider is not configured
-      if (process.env['GEMINI_API_KEY']) {
+      if (resolveGeminiApiKey()) {
         return await solveWithGemini({ ...input, providerSlug: 'gemini', modelId: 'gemini-3.5-flash-lite' });
       }
     }
@@ -1440,16 +1458,24 @@ export async function testProviderConnection(providerSlug: string): Promise<{
     openrouter: 'OPENROUTER_API_KEY',
   };
   const envName = envMap[providerSlug];
-  if (!envName || !process.env[envName]) {
+  if (!envName) {
     return {
       ok: false,
       status: 'unconfigured',
       latencyMs: Date.now() - start,
-      message: `${envName || 'API key'} is not set in server environment secrets.`,
+      message: 'API key is not configured in server environment.',
     };
   }
 
   if (providerSlug === 'gemini') {
+    if (!resolveGeminiApiKey()) {
+      return {
+        ok: false,
+        status: 'unconfigured',
+        latencyMs: Date.now() - start,
+        message: 'GEMINI_API_KEY is not set in server environment secrets or .env.',
+      };
+    }
     try {
       const ai = getGeminiClient();
       const resp = await ai.models.generateContent({
@@ -1516,7 +1542,8 @@ export async function generateMCQsFromMaterial(
     !hasMedia &&
     isGroqConfigured() &&
     (input.aiProvider === 'groq' || input.aiProvider === 'auto');
-  const ai = getGeminiClient();
+  let geminiClient: GoogleGenAI | null = null;
+  const getOrCreateGemini = () => (geminiClient ??= getGeminiClient());
   const primaryModel = hasMedia ? 'gemini-4-hydrogen' : 'gemini-3.5-flash-lite';
   const fallbackModel = primaryModel === 'gemini-4-hydrogen' ? 'gemini-3.5-flash-lite' : 'gemini-4-hydrogen';
 
@@ -1646,7 +1673,7 @@ ${trimmedSourceText ? `\n<study_material>\n${trimmedSourceText}\n</study_materia
       try {
         const timeoutMs = modelId === 'gemini-4-hydrogen' ? 65000 : 50000;
         const response = await withTimeout(
-          ai.models.generateContent({
+          getOrCreateGemini().models.generateContent({
             model: modelId,
             contents: { parts },
             config: {

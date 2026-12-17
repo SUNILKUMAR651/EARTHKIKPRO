@@ -8,6 +8,7 @@ import {
   promptTemplates,
   promptVersions,
 } from '../db/schema.ts';
+import { resolveGeminiApiKey } from './aiService.ts';
 
 export const DEFAULT_PROMPT_TEMPLATES = [
   {
@@ -301,7 +302,7 @@ async function ensureDefaultOrganizationInternal(): Promise<typeof organizations
       maxConcurrency: 6,
       monthlyBudgetUsd: 250,
       envKeyName: 'GEMINI_API_KEY',
-      lastHealthStatus: process.env.GEMINI_API_KEY ? 'healthy' : 'unconfigured',
+      lastHealthStatus: resolveGeminiApiKey() ? 'healthy' : 'unconfigured',
     },
     {
       organizationId: org.id,

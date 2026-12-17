@@ -10,7 +10,7 @@ import {
 } from '../utils/studioParser.ts';
 import type { StudioOption, StudioQuestionItem, StudioQuestionType } from '../utils/studioTypes.ts';
 import { STUDIO_QUESTION_TYPE_LABELS } from '../utils/studioTypes.ts';
-import { generateSolutionDiagramWithAI, AIProviderError } from './aiService.ts';
+import { generateSolutionDiagramWithAI, AIProviderError, resolveGeminiApiKey } from './aiService.ts';
 import {
   callGroqJsonCompletion,
   DEFAULT_GROQ_MODEL,
@@ -18,11 +18,11 @@ import {
 } from './visualGenerators.ts';
 
 function getGeminiClient(): GoogleGenAI {
-  const apiKey = process.env['GEMINI_API_KEY'];
+  const apiKey = resolveGeminiApiKey();
   if (!apiKey) {
     throw new AIProviderError(
       'unconfigured',
-      'Google Gemini API key is not configured in server secrets.',
+      'Google Gemini API key is not configured. Set GEMINI_API_KEY in AI Studio Secrets or in your server .env file and restart the server.',
       false,
     );
   }

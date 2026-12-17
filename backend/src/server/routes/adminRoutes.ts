@@ -24,7 +24,7 @@ import {
   requirePermission,
   sanitizeProfile,
 } from '../auth.ts';
-import { testProviderConnection } from '../aiService.ts';
+import { resolveGeminiApiKey, testProviderConnection } from '../aiService.ts';
 import { getWorkerQueueStats } from '../batchWorker.ts';
 import { canAssignRole } from '../../utils/permissions.ts';
 
@@ -46,6 +46,12 @@ function maskEnvKey(envName: string, slug?: string): { configured: boolean; mask
       configured: true,
       maskedKey: 'Managed via CLOUDFLARE_ACCOUNT_ID + CLOUDFLARE_API_TOKEN (••••••••)',
     };
+  }
+  if (slug === 'gemini' || envName === 'GEMINI_API_KEY') {
+    if (!resolveGeminiApiKey()) {
+      return { configured: false, maskedKey: 'Not configured' };
+    }
+    return { configured: true, maskedKey: 'Managed via GEMINI_API_KEY (••••••••••••)' };
   }
   const raw = (process.env[envName] || '').trim();
   if (!raw || raw.length < 8 || /^(MY_|YOUR_|PLACEHOLDER|REPLACE_)/i.test(raw)) {

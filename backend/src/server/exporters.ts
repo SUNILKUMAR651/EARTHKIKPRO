@@ -301,19 +301,23 @@ async function generateFastUnicodePdf(
       const boxTop = doc.y;
       const boxW = Math.min(availW, drawW + 16);
       const boxX = baseLeftX + Math.max(0, (availW - boxW) / 2);
-      doc.rect(boxX, boxTop, boxW, boxH).fillAndStroke('#FFFFFF', '#CBD5E1');
-      const imgX = boxX + (boxW - drawW) / 2;
-      doc.image(rendered.buffer, imgX, boxTop + 7, { width: drawW, height: drawH });
-      doc.y = boxTop + boxH + 4;
-      const capLine = cleanPdfText(`चित्र / Figure: ${caption || 'Solution Diagram'}`);
-      drawRichPdfText(capLine, baseLeftX, doc.y, {
-        width: availW,
-        fontSize: 8.4,
-        color: '#475569',
-        align: 'center',
-        lineGap: 1.5,
-      });
-      doc.y += 6;
+      try {
+        doc.rect(boxX, boxTop, boxW, boxH).fillAndStroke('#FFFFFF', '#CBD5E1');
+        const imgX = boxX + (boxW - drawW) / 2;
+        doc.image(rendered.buffer, imgX, boxTop + 7, { width: drawW, height: drawH });
+        doc.y = boxTop + boxH + 4;
+        const capLine = cleanPdfText(`चित्र / Figure: ${caption || 'Solution Diagram'}`);
+        drawRichPdfText(capLine, baseLeftX, doc.y, {
+          width: availW,
+          fontSize: 8.4,
+          color: '#475569',
+          align: 'center',
+          lineGap: 1.5,
+        });
+        doc.y += 6;
+      } catch {
+        // Skip corrupt diagram buffer gracefully without aborting PDF generation
+      }
     };
 
     // Title Banner

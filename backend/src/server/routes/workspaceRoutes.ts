@@ -17,7 +17,11 @@ import {
   usageRecords,
 } from '../../db/schema.ts';
 import { type AuthRequest, logAudit, requireAuth, requirePermission } from '../auth.ts';
-import { extractDocumentWithVisionOCR, generateMCQsFromMaterial } from '../aiService.ts';
+import {
+  extractDocumentWithVisionOCR,
+  generateMCQsFromMaterial,
+  resolveApiErrorPayload,
+} from '../aiService.ts';
 import { generateExportFile, type ExportQuestionItem } from '../exporters.ts';
 import { computeContentHash, parseMCQText } from '../../utils/mcqParser.ts';
 import { clampRequestedCount, slicePdfPagesByRange } from '../../utils/mcqGeneratorHelper.ts';
@@ -387,8 +391,8 @@ workspaceRouter.post(
       });
     } catch (error) {
       console.error('Document extraction error:', error);
-      const message = error instanceof Error ? error.message : 'PDF extraction failed.';
-      res.status(500).json({ error: message });
+      const payload = resolveApiErrorPayload(error, 'PDF extraction failed.', 'ai');
+      res.status(payload.status).json({ error: payload.error, code: payload.code });
     }
   },
 );
@@ -649,9 +653,8 @@ workspaceRouter.post(
       });
     } catch (error) {
       console.error('Book/Topic MCQ generation error:', error);
-      const message =
-        error instanceof Error ? error.message : 'Failed to generate MCQs from the uploaded material.';
-      res.status(500).json({ error: message });
+      const payload = resolveApiErrorPayload(error, 'Failed to generate MCQs from the uploaded material.', 'ai');
+      res.status(payload.status).json({ error: payload.error, code: payload.code });
     }
   },
 );
@@ -1108,7 +1111,8 @@ workspaceRouter.post('/exports/generate', requireAuth, requirePermission('manage
     res.send(buffer);
   } catch (error) {
     console.error('Generate export error:', error);
-    res.status(500).json({ error: 'Export generation failed.' });
+    const payload = resolveApiErrorPayload(error, 'Export generation failed.', 'pdf');
+    res.status(payload.status).json({ error: payload.error, code: payload.code });
   }
 });
 

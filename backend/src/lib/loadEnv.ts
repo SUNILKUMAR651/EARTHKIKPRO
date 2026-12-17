@@ -27,13 +27,18 @@ function applyEnvFile(filePath: string) {
   }
 }
 
+const customEnvFile = process.env['ENV_FILE']?.trim();
+
 const candidates = [
+  ...(customEnvFile ? [path.resolve(customEnvFile)] : []),
   path.resolve(process.cwd(), '.env.local'),
   path.resolve(process.cwd(), '.env'),
   path.resolve(repoRoot, '.env.local'),
   path.resolve(repoRoot, '.env'),
   path.resolve(backendRoot, '.env.local'),
   path.resolve(backendRoot, '.env'),
+  '/etc/earthplus/gemini.env',
+  '/etc/earthplus/.env',
 ];
 
 for (const candidate of new Set(candidates)) {

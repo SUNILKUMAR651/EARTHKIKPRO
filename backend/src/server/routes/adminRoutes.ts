@@ -1,8 +1,8 @@
 import crypto from 'node:crypto';
-import { Router } from 'express';
+import { Router, type Response } from 'express';
 import { and, asc, desc, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { db } from '../../db/index.ts';
+import { db, isDatabaseConnectionError, isDatabaseSchemaMissingError, pool } from '../../db/index.ts';
 import {
   aiModels,
   apiProviders,
@@ -26,6 +26,7 @@ import {
 } from '../auth.ts';
 import { resolveGeminiApiKey, testProviderConnection } from '../aiService.ts';
 import { getWorkerQueueStats } from '../batchWorker.ts';
+import { getPythonSvgHealth } from '../pythonSvgClient.ts';
 import { canAssignRole } from '../../utils/permissions.ts';
 
 export const adminRouter = Router();
@@ -653,3 +654,65 @@ adminRouter.patch('/organization', requireAuth, requirePermission('manage_brandi
     res.status(500).json({ error: 'Failed to save organization branding.' });
   }
 });
+
+export async function handleAiHealthCheck(_req: AuthRequest, res: Response) {
+  const dbStart = Date.now();
+  let dbStatus: 'healthy' | 'error' = 'healthy';
+  let dbError: string | null = null;
+  let dbLatencyMs: number | null = null;
+
+  try {
+    await pool.query('SELECT 1');
+    dbLatencyMs = Date.now() - dbStart;
+  } catch (err) {
+    dbStatus = 'error';
+    if (isDatabaseSchemaMissingError(err)) {
+      dbError = 'Database schema is missing required tables.';
+    } else if (isDatabaseConnectionError(err)) {
+      dbError = 'PostgreSQL database connection unavailable.';
+    } else {
+      dbError = 'Database health check failed.';
+    }
+  }
+
+  const pythonSvg = await getPythonSvgHealth(1800);
+  const geminiConfigured = Boolean(resolveGeminiApiKey());
+  const mem = process.memoryUsage();
+  const workerStats = getWorkerQueueStats();
+
+  res.status(dbStatus === 'healthy' ? 200 : 503).json({
+    ok: dbStatus === 'healthy',
+    timestamp: new Date().toISOString(),
+    geminiConfigured,
+    backend: {
+      status: 'healthy',
+      uptimeSeconds: Math.floor(process.uptime()),
+      memoryMb: Math.round(mem.rss / (1024 * 1024)),
+      port: Number(process.env['PORT'] || 3000),
+      nodeEnv: process.env['NODE_ENV'] || 'development',
+      activeWorkers: workerStats.activeWorkers,
+    },
+    database: {
+      status: dbStatus,
+      engine: 'PostgreSQL',
+      latencyMs: dbLatencyMs,
+      ...(dbError ? { error: dbError } : {}),
+    },
+    pythonSvg: {
+      available: pythonSvg.ok,
+      engine: pythonSvg.engine,
+      port: pythonSvg.port,
+      fastapiInstalled: Boolean(pythonSvg.fastapiInstalled),
+      libraries: pythonSvg.libraries ?? {},
+    },
+    providers: {
+      gemini: geminiConfigured,
+      groq: maskEnvKey('GROQ_API_KEY', 'groq').configured,
+      deepseek: maskEnvKey('DEEPSEEK_API_KEY', 'deepseek').configured,
+      openai: maskEnvKey('OPENAI_API_KEY', 'openai').configured,
+      anthropic: maskEnvKey('ANTHROPIC_API_KEY', 'anthropic').configured,
+      openrouter: maskEnvKey('OPENROUTER_API_KEY', 'openrouter').configured,
+      cloudflare: maskEnvKey('CLOUDFLARE_API_TOKEN', 'cloudflare').configured,
+    },
+  });
+}

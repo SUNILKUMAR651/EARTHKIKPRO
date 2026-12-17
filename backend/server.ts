@@ -5,9 +5,11 @@ import express, { type Express, type NextFunction, type Request, type Response }
 import { authRouter } from './src/server/routes/authRoutes.ts';
 import { batchRouter } from './src/server/routes/batchRoutes.ts';
 import { workspaceRouter } from './src/server/routes/workspaceRoutes.ts';
-import { adminRouter } from './src/server/routes/adminRoutes.ts';
+import { adminRouter, handleAiHealthCheck } from './src/server/routes/adminRoutes.ts';
 import { studioRouter } from './src/server/routes/studioRoutes.ts';
+import { requireAuth, requirePermission } from './src/server/auth.ts';
 import { recoverInterruptedBatches } from './src/server/batchWorker.ts';
+import { ensurePythonSvgServiceRunning } from './src/server/pythonSvgClient.ts';
 
 export const OPENAPI_SPEC = {
   openapi: '3.0.3',
@@ -122,10 +124,33 @@ export function createApiApp(): Express {
     next();
   });
 
+  // Per-IP rate limiter for AI generation / OCR endpoints
+  const aiHits = new Map<string, { count: number; resetAt: number }>();
+  app.use(['/api/studio/ai', '/api/generator', '/api/documents', '/api/studio/documents'], (req, res, next) => {
+    if (req.method !== 'POST') return next();
+    const key = `${req.ip}:${req.baseUrl}`;
+    const now = Date.now();
+    const bucket = aiHits.get(key);
+    if (!bucket || bucket.resetAt < now) {
+      aiHits.set(key, { count: 1, resetAt: now + 60_000 });
+      return next();
+    }
+    bucket.count++;
+    if (bucket.count > 90) {
+      res.status(429).json({
+        code: 'quota_exceeded',
+        error: 'Too many AI requests from this client. Please wait a minute before trying again.',
+      });
+      return;
+    }
+    next();
+  });
+
   // Public liveness and OpenAPI endpoints
   app.get('/api/health', (_req, res) => {
     res.json({ status: 'ok', service: 'earthpuls-api', timestamp: new Date().toISOString() });
   });
+  app.get('/api/health/ai', requireAuth, requirePermission('view_system_health'), handleAiHealthCheck);
   app.get('/api/docs.json', (_req, res) => {
     res.json(OPENAPI_SPEC);
   });
@@ -172,5 +197,6 @@ if (isDirectRun) {
   app.listen(port, '0.0.0.0', () => {
     console.log(`Earthpuls backend API listening on http://0.0.0.0:${port}`);
     scheduleBatchRecovery();
+    void ensurePythonSvgServiceRunning();
   });
 }

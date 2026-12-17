@@ -1,4 +1,5 @@
 import { GoogleGenAI, Type } from '@google/genai';
+import { isDatabaseConnectionError, isDatabaseSchemaMissingError } from '../db/index.ts';
 import { renderPromptTemplate, safeParseAIJson } from '../utils/mcqParser.ts';
 import {
   clampRequestedCount,
@@ -144,28 +145,84 @@ export interface SolvedMCQOutput {
   modelUsed: string;
 }
 
-function classifyProviderError(err: unknown): AIProviderError {
+export function classifyProviderError(err: unknown): AIProviderError {
   if (err instanceof AIProviderError) return err;
   const msg = err instanceof Error ? err.message : String(err);
   const lower = msg.toLowerCase();
-  if (lower.includes('429') || lower.includes('resource_exhausted') || lower.includes('rate limit')) {
-    return new AIProviderError('rate_limited', 'AI provider rate limit exceeded (HTTP 429). Will retry with backoff.', true);
-  }
   const errName = err instanceof Error ? err.name : '';
+
+  if (
+    lower.includes('billing') ||
+    lower.includes('payment required') ||
+    lower.includes('enable billing') ||
+    lower.includes('402')
+  ) {
+    return new AIProviderError(
+      'billing_required',
+      'Google Gemini billing is required or disabled for this project. Enable billing in Google Cloud / AI Studio.',
+      false,
+    );
+  }
+
+  if (
+    lower.includes('api_key_invalid') ||
+    lower.includes('api key not valid') ||
+    lower.includes('invalid api key') ||
+    lower.includes('incorrect api key') ||
+    lower.includes('401') ||
+    lower.includes('unauthenticated') ||
+    (lower.includes('403') && !lower.includes('quota'))
+  ) {
+    return new AIProviderError(
+      'invalid_api_key',
+      'Google Gemini API key is invalid or rejected by the provider. Verify GEMINI_API_KEY in server secrets.',
+      false,
+    );
+  }
+
+  if (
+    lower.includes('429') ||
+    lower.includes('resource_exhausted') ||
+    lower.includes('quota') ||
+    lower.includes('rate limit') ||
+    lower.includes('rate_limit')
+  ) {
+    return new AIProviderError(
+      'quota_exceeded',
+      'AI provider API quota or rate limit exceeded (HTTP 429). Please retry shortly or check quota.',
+      true,
+    );
+  }
+
+  if (
+    lower.includes('not supported') ||
+    lower.includes('unsupported model') ||
+    lower.includes('unknown model') ||
+    lower.includes('is not found for api version') ||
+    (lower.includes('model') && lower.includes('404'))
+  ) {
+    return new AIProviderError(
+      'unsupported_model',
+      'Requested Gemini model is unsupported or unavailable for this API key.',
+      false,
+    );
+  }
+
   if (
     errName === 'AbortError' ||
     lower.includes('timeout') ||
+    lower.includes('timed out') ||
+    lower.includes('deadline_exceeded') ||
     lower.includes('abort') ||
     lower.includes('etimedout')
   ) {
-    return new AIProviderError('timeout', 'AI provider request timed out.', true);
+    return new AIProviderError('timeout', 'Gemini request timed out. Please retry.', true);
   }
+
   if (lower.includes('503') || lower.includes('502') || lower.includes('500') || lower.includes('unavailable')) {
     return new AIProviderError('provider_unavailable', 'AI provider temporarily unavailable.', true);
   }
-  if (lower.includes('401') || lower.includes('403') || lower.includes('api_key_invalid') || lower.includes('permission_denied')) {
-    return new AIProviderError('invalid_api_key', 'AI provider rejected credentials. Check server secrets.', false);
-  }
+
   return new AIProviderError('ai_error', msg.slice(0, 240), false);
 }
 
@@ -1412,56 +1469,64 @@ export async function extractDocumentWithVisionOCR(params: {
     .filter(Boolean)
     .join('\n');
 
-  const response = await ai.models.generateContent({
-    model: 'gemini-4-hydrogen',
-    contents: {
-      parts: [
-        {
-          inlineData: {
-            mimeType: params.mimeType,
-            data: params.base64Data,
-          },
-        },
-        { text: prompt },
-      ],
-    },
-    config: {
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          pages: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                pageNumber: { type: Type.INTEGER },
-                text: { type: Type.STRING },
-                confidence: { type: Type.NUMBER },
-                warnings: { type: Type.ARRAY, items: { type: Type.STRING } },
+  try {
+    const response = await withTimeout(
+      ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: {
+          parts: [
+            {
+              inlineData: {
+                mimeType: params.mimeType,
+                data: params.base64Data,
               },
-              required: ['pageNumber', 'text', 'confidence', 'warnings'],
             },
+            { text: prompt },
+          ],
+        },
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              pages: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    pageNumber: { type: Type.INTEGER },
+                    text: { type: Type.STRING },
+                    confidence: { type: Type.NUMBER },
+                    warnings: { type: Type.ARRAY, items: { type: Type.STRING } },
+                  },
+                  required: ['pageNumber', 'text', 'confidence', 'warnings'],
+                },
+              },
+            },
+            required: ['pages'],
           },
         },
-        required: ['pages'],
-      },
-    },
-  });
+      }),
+      60000,
+      'Gemini Vision OCR',
+    );
 
-  const parsed = JSON.parse((response.text ?? '{"pages":[]}').trim()) as {
-    pages: Array<{ pageNumber: number; text: string; confidence: number; warnings: string[] }>;
-  };
+    const parsed = JSON.parse((response.text ?? '{"pages":[]}').trim()) as {
+      pages: Array<{ pageNumber: number; text: string; confidence: number; warnings: string[] }>;
+    };
 
-  return {
-    pages: (parsed.pages || []).map((p, idx) => ({
-      pageNumber: p.pageNumber || idx + 1,
-      text: p.text || '',
-      method: 'ai_vision_ocr' as const,
-      confidence: typeof p.confidence === 'number' ? p.confidence : 0.88,
-      warnings: Array.isArray(p.warnings) ? p.warnings : [],
-    })),
-  };
+    return {
+      pages: (parsed.pages || []).map((p, idx) => ({
+        pageNumber: p.pageNumber || idx + 1,
+        text: p.text || '',
+        method: 'ai_vision_ocr' as const,
+        confidence: typeof p.confidence === 'number' ? p.confidence : 0.88,
+        warnings: Array.isArray(p.warnings) ? p.warnings : [],
+      })),
+    };
+  } catch (err) {
+    throw classifyProviderError(err);
+  }
 }
 
 export async function testProviderConnection(providerSlug: string): Promise<{
@@ -1870,5 +1935,76 @@ ${trimmedSourceText ? `\n<study_material>\n${trimmedSourceText}\n</study_materia
     modelUsed: finalModelUsed,
     providerUsed: finalProviderUsed,
     durationMs: Date.now() - startedAt,
+  };
+}
+
+export function resolveApiErrorPayload(
+  err: unknown,
+  fallbackMessage: string,
+  context?: 'ai' | 'pdf' | 'svg' | 'db',
+): { status: number; code: string; error: string } {
+  const msg = err instanceof Error ? err.message : String(err || '');
+  const lower = msg.toLowerCase();
+
+  if (
+    context === 'svg' ||
+    lower.includes('python svg') ||
+    lower.includes('127.0.0.1:8001') ||
+    lower.includes('localhost:8001')
+  ) {
+    return {
+      status: 503,
+      code: 'python_svg_unavailable',
+      error: 'Python SVG service unavailable on 127.0.0.1:8001.',
+    };
+  }
+
+  if (isDatabaseConnectionError(err) || isDatabaseSchemaMissingError(err)) {
+    return {
+      status: 503,
+      code: 'database_error',
+      error: isDatabaseSchemaMissingError(err)
+        ? 'Database schema is incomplete. Run "npm run db:migrate" on the server.'
+        : 'Database connection failure. Verify PostgreSQL service and DATABASE_URL.',
+    };
+  }
+
+  if (err instanceof AIProviderError) {
+    const statusMap: Record<string, number> = {
+      unconfigured: 503,
+      invalid_api_key: 401,
+      billing_required: 402,
+      quota_exceeded: 429,
+      rate_limited: 429,
+      unsupported_model: 400,
+      timeout: 504,
+      provider_unavailable: 503,
+      python_svg_unavailable: 503,
+      pdf_render_error: 500,
+    };
+    return {
+      status: statusMap[err.code] ?? 500,
+      code: err.code,
+      error: err.message,
+    };
+  }
+
+  if (context === 'pdf') {
+    return {
+      status: 500,
+      code: 'pdf_render_error',
+      error: msg ? `PDF rendering failure: ${msg}` : 'PDF rendering failure.',
+    };
+  }
+
+  const classified = classifyProviderError(err);
+  if (classified.code !== 'ai_error') {
+    return resolveApiErrorPayload(classified, fallbackMessage);
+  }
+
+  return {
+    status: 500,
+    code: 'internal_error',
+    error: msg || fallbackMessage,
   };
 }

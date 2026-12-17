@@ -28,6 +28,7 @@ import {
 } from '../utils/mathSanitizer.ts';
 import { extractDiagramsFromExplanation } from '../utils/diagramHelper.ts';
 import { renderVisualToRaster } from '../utils/diagramRenderer.ts';
+import { renderRasterViaPython } from './pythonSvgClient.ts';
 import type {
   QuestionPaperRecord,
   StudioPaperLayout,
@@ -178,15 +179,21 @@ function buildTextRuns(text: string, opts?: { bold?: boolean; size?: number; col
 
 async function renderQuestionDiagramPng(q: StudioQuestionItem): Promise<Buffer | null> {
   if (q.diagramSvg && q.diagramSvg.trim().startsWith('<svg')) {
-    const res = await renderVisualToRaster({
+    const res = renderVisualToRaster({
       svg: q.diagramSvg,
     });
-    return res?.buffer ?? null;
+    if (res?.buffer) return res.buffer;
+    const pyRes = await renderRasterViaPython({ svg: q.diagramSvg, format: 'png', width: 960 });
+    return pyRes?.base64 ? Buffer.from(pyRes.base64, 'base64') : null;
   }
   const { diagrams } = extractDiagramsFromExplanation(q.explanation || '');
   if (diagrams.length > 0) {
-    const res = await renderVisualToRaster(diagrams[0]);
-    return res?.buffer ?? null;
+    const res = renderVisualToRaster(diagrams[0]);
+    if (res?.buffer) return res.buffer;
+    if (diagrams[0].svg) {
+      const pyRes = await renderRasterViaPython({ svg: diagrams[0].svg, format: 'png', width: 960 });
+      return pyRes?.base64 ? Buffer.from(pyRes.base64, 'base64') : null;
+    }
   }
   return null;
 }
@@ -641,9 +648,13 @@ async function generateStudioPdf(
         }
 
         if (diagBuf) {
-          doc.moveDown(0.15);
-          doc.image(diagBuf, colX + 8, doc.y, { fit: [colWidth - 16, 100] });
-          doc.y += 104;
+          try {
+            doc.moveDown(0.15);
+            doc.image(diagBuf, colX + 8, doc.y, { fit: [colWidth - 16, 100] });
+            doc.y += 104;
+          } catch {
+            // Skip malformed diagram raster cleanly without failing PDF export
+          }
         }
 
         if (options.mode === 'paper_with_solutions') {
@@ -741,10 +752,14 @@ async function generateStudioPdf(
 
         const diagBuf = diagramBuffers.get(idx);
         if (diagBuf) {
-          ensureSpace(150);
-          doc.moveDown(0.25);
-          doc.image(diagBuf, leftX + 20, doc.y, { fit: [260, 140] });
-          doc.y += 144;
+          try {
+            ensureSpace(150);
+            doc.moveDown(0.25);
+            doc.image(diagBuf, leftX + 20, doc.y, { fit: [260, 140] });
+            doc.y += 144;
+          } catch {
+            // Skip malformed diagram raster cleanly without failing PDF export
+          }
         }
 
         if (options.mode === 'paper_with_solutions') {

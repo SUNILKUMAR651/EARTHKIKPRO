@@ -10,7 +10,12 @@ import {
 } from '../utils/studioParser.ts';
 import type { StudioOption, StudioQuestionItem, StudioQuestionType } from '../utils/studioTypes.ts';
 import { STUDIO_QUESTION_TYPE_LABELS } from '../utils/studioTypes.ts';
-import { generateSolutionDiagramWithAI, AIProviderError, resolveGeminiApiKey } from './aiService.ts';
+import {
+  generateSolutionDiagramWithAI,
+  AIProviderError,
+  classifyProviderError,
+  resolveGeminiApiKey,
+} from './aiService.ts';
 import {
   callGroqJsonCompletion,
   DEFAULT_GROQ_MODEL,
@@ -151,25 +156,22 @@ async function runGeminiJsonInteraction<T>(params: {
     }
 
     // Retry once on alternate Gemini model if retryable / transient / timeout
-    const msg = err instanceof Error ? err.message.toLowerCase() : '';
-    const isRetryable =
-      (err instanceof AIProviderError && err.retryable) ||
-      msg.includes('503') ||
-      msg.includes('429') ||
-      msg.includes('timed out') ||
-      msg.includes('high demand') ||
-      msg.includes('unavailable');
-    if (isRetryable) {
-      return await runSingleGeminiJsonCall<T>({
-        model: fallback,
-        systemInstruction: params.systemInstruction,
-        input: params.input,
-        schema: params.schema,
-        thinkingLevel: fallback === 'gemini-3.5-flash-lite' ? 'minimal' : 'low',
-        timeoutMs,
-      });
+    const classifiedErr = classifyProviderError(err);
+    if (classifiedErr.retryable) {
+      try {
+        return await runSingleGeminiJsonCall<T>({
+          model: fallback,
+          systemInstruction: params.systemInstruction,
+          input: params.input,
+          schema: params.schema,
+          thinkingLevel: fallback === 'gemini-3.5-flash-lite' ? 'minimal' : 'low',
+          timeoutMs,
+        });
+      } catch (retryErr) {
+        throw classifyProviderError(retryErr);
+      }
     }
-    throw err;
+    throw classifiedErr;
   }
 }
 
@@ -691,30 +693,34 @@ export async function extractStudioDocumentTextWithOCR(params: {
   const ai = getGeminiClient();
   const isPdf = params.mimeType === 'application/pdf';
 
-  const interaction = await withTimeout(
-    ai.interactions.create({
-      model: 'gemini-3.5-flash-lite',
-      system_instruction: [
-        'Extract ALL text and questions from this examination document or image strictly verbatim.',
-        'Preserve original question numbering, Hindi/English text, tables, mathematical formulas, options (A)/(B)/(C)/(D), answer keys, and solutions exactly as written.',
-        'Do not translate, summarize, or invent missing questions.',
-      ].join('\n'),
-      input: [
-        {
-          type: isPdf ? 'document' : 'image',
-          mime_type: params.mimeType,
-          data: params.base64Data,
-        },
-        {
-          type: 'text',
-          text: `Extract the exact verbatim question paper text from ${params.fileName}.`,
-        },
-      ] as never,
-      store: false,
-    }),
-    60000,
-    'Studio Document OCR',
-  );
+  try {
+    const interaction = await withTimeout(
+      ai.interactions.create({
+        model: 'gemini-3.5-flash-lite',
+        system_instruction: [
+          'Extract ALL text and questions from this examination document or image strictly verbatim.',
+          'Preserve original question numbering, Hindi/English text, tables, mathematical formulas, options (A)/(B)/(C)/(D), answer keys, and solutions exactly as written.',
+          'Do not translate, summarize, or invent missing questions.',
+        ].join('\n'),
+        input: [
+          {
+            type: isPdf ? 'document' : 'image',
+            mime_type: params.mimeType,
+            data: params.base64Data,
+          },
+          {
+            type: 'text',
+            text: `Extract the exact verbatim question paper text from ${params.fileName}.`,
+          },
+        ] as never,
+        store: false,
+      }),
+      60000,
+      'Studio Document OCR',
+    );
 
-  return (interaction.output_text || '').trim();
+    return (interaction.output_text || '').trim();
+  } catch (err) {
+    throw classifyProviderError(err);
+  }
 }

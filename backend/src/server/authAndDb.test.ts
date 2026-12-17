@@ -9,7 +9,12 @@ import {
   verifySessionToken,
   type AuthRequest,
 } from './auth.ts';
-import { resolveGeminiApiKey } from './aiService.ts';
+import {
+  AIProviderError,
+  classifyProviderError,
+  resolveApiErrorPayload,
+  resolveGeminiApiKey,
+} from './aiService.ts';
 
 function createMockResponse() {
   let statusCode = 200;
@@ -173,5 +178,91 @@ describe('Gemini API key resolution', () => {
       if (prevGenai === undefined) delete process.env['GOOGLE_GENAI_API_KEY'];
       else process.env['GOOGLE_GENAI_API_KEY'] = prevGenai;
     }
+  });
+});
+
+describe('Granular error classification & admin AI health access', () => {
+  it('separates missing key, invalid key, quota exceeded, billing, unsupported model, timeout, SVG, DB, and PDF failures', () => {
+    const missing = resolveApiErrorPayload(
+      new AIProviderError('unconfigured', 'Google Gemini API key is not configured.', false),
+      'fallback',
+    );
+    assert.equal(missing.status, 503);
+    assert.equal(missing.code, 'unconfigured');
+
+    const invalid = resolveApiErrorPayload(new Error('401 API_KEY_INVALID: API key not valid'), 'fallback');
+    assert.equal(invalid.status, 401);
+    assert.equal(invalid.code, 'invalid_api_key');
+
+    const quota = resolveApiErrorPayload(new Error('429 RESOURCE_EXHAUSTED: Quota exceeded'), 'fallback');
+    assert.equal(quota.status, 429);
+    assert.equal(quota.code, 'quota_exceeded');
+
+    const billing = resolveApiErrorPayload(new Error('402 Billing must be enabled on this project'), 'fallback');
+    assert.equal(billing.status, 402);
+    assert.equal(billing.code, 'billing_required');
+
+    const model = resolveApiErrorPayload(new Error('404 model/unknown-model is not found for API version'), 'fallback');
+    assert.equal(model.status, 400);
+    assert.equal(model.code, 'unsupported_model');
+
+    const timeout = resolveApiErrorPayload(classifyProviderError(new Error('Gemini request timed out after 35s')), 'fallback');
+    assert.equal(timeout.status, 504);
+    assert.equal(timeout.code, 'timeout');
+
+    const svgErr = resolveApiErrorPayload(new Error('connect ECONNREFUSED 127.0.0.1:8001'), 'fallback', 'svg');
+    assert.equal(svgErr.status, 503);
+    assert.equal(svgErr.code, 'python_svg_unavailable');
+
+    const dbErr = resolveApiErrorPayload(
+      Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:5432'), { code: 'ECONNREFUSED' }),
+      'fallback',
+    );
+    assert.equal(dbErr.status, 503);
+    assert.equal(dbErr.code, 'database_error');
+
+    const pdfErr = resolveApiErrorPayload(new Error('Invalid font stream'), 'fallback', 'pdf');
+    assert.equal(pdfErr.status, 500);
+    assert.equal(pdfErr.code, 'pdf_render_error');
+    assert.match(pdfErr.error, /PDF rendering failure/);
+  });
+
+  it('enforces admin view_system_health permission for /api/health/ai', () => {
+    const middleware = requirePermission('view_system_health');
+    const memberReq = {
+      profile: {
+        id: 7,
+        uid: 'member_7',
+        email: 'member@example.com',
+        fullName: 'Member User',
+        displayName: 'Member User',
+        avatarUrl: null,
+        role: 'member',
+        organizationId: 1,
+        status: 'active',
+        mustChangePassword: false,
+        emailVerified: true,
+        sessionVersion: 1,
+        preferencesJson: {},
+        notificationPrefsJson: {},
+      },
+    } as unknown as AuthRequest;
+    const memberMock = createMockResponse();
+    let memberAllowed = false;
+    middleware(memberReq, memberMock.res, () => {
+      memberAllowed = true;
+    });
+    assert.equal(memberAllowed, false);
+    assert.equal(memberMock.getStatus(), 403);
+
+    const adminReq = {
+      profile: { ...memberReq.profile, role: 'admin' },
+    } as unknown as AuthRequest;
+    const adminMock = createMockResponse();
+    let adminAllowed = false;
+    middleware(adminReq, adminMock.res, () => {
+      adminAllowed = true;
+    });
+    assert.equal(adminAllowed, true);
   });
 });

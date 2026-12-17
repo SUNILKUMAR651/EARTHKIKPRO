@@ -22,7 +22,7 @@ import {
   requireAuth,
   requirePermission,
 } from '../auth.ts';
-import { generateSolutionDiagramWithAI } from '../aiService.ts';
+import { generateSolutionDiagramWithAI, resolveApiErrorPayload } from '../aiService.ts';
 import {
   extractStudioDocumentTextWithOCR,
   generateStudioQuestionsWithAI,
@@ -1121,9 +1121,8 @@ studioRouter.post('/studio/ai/parse-pasted', requireAuth, async (req: AuthReques
     res.json(result);
   } catch (error) {
     console.error('Mode A parse error:', error);
-    res.status(500).json({
-      error: error instanceof Error ? error.message : 'Failed to parse pasted questions.',
-    });
+    const payload = resolveApiErrorPayload(error, 'Failed to parse pasted questions.', 'ai');
+    res.status(payload.status).json({ error: payload.error, code: payload.code });
   }
 });
 
@@ -1166,9 +1165,8 @@ studioRouter.post('/studio/ai/generate', requireAuth, async (req: AuthRequest, r
     res.json({ questions: generated });
   } catch (error) {
     console.error('Mode B AI generation error:', error);
-    res.status(500).json({
-      error: error instanceof Error ? error.message : 'Failed to generate questions with AI.',
-    });
+    const payload = resolveApiErrorPayload(error, 'Failed to generate questions with AI.', 'ai');
+    res.status(payload.status).json({ error: payload.error, code: payload.code });
   }
 });
 
@@ -1189,9 +1187,8 @@ studioRouter.post('/studio/ai/improve', requireAuth, async (req: AuthRequest, re
     res.json({ question: improved });
   } catch (error) {
     console.error('Improve question error:', error);
-    res.status(500).json({
-      error: error instanceof Error ? error.message : 'Failed to improve question.',
-    });
+    const payload = resolveApiErrorPayload(error, 'Failed to improve question.', 'ai');
+    res.status(payload.status).json({ error: payload.error, code: payload.code });
   }
 });
 
@@ -1218,9 +1215,8 @@ studioRouter.post('/studio/ai/translate', requireAuth, async (req: AuthRequest, 
     res.json({ questions: translated });
   } catch (error) {
     console.error('Translate questions error:', error);
-    res.status(500).json({
-      error: error instanceof Error ? error.message : 'Failed to translate questions.',
-    });
+    const payload = resolveApiErrorPayload(error, 'Failed to translate questions.', 'ai');
+    res.status(payload.status).json({ error: payload.error, code: payload.code });
   }
 });
 
@@ -1263,7 +1259,8 @@ studioRouter.post('/studio/ai/diagram', requireAuth, async (req: AuthRequest, re
     });
   } catch (error) {
     console.error('Studio diagram generation error:', error);
-    res.status(500).json({ error: 'Failed to generate diagram.' });
+    const payload = resolveApiErrorPayload(error, 'Failed to generate diagram.', 'svg');
+    res.status(payload.status).json({ error: payload.error, code: payload.code });
   }
 });
 
@@ -1370,9 +1367,8 @@ studioRouter.post(
       });
     } catch (error) {
       console.error('Studio document extract error:', error);
-      res.status(500).json({
-        error: error instanceof Error ? error.message : 'Failed to extract document.',
-      });
+      const payload = resolveApiErrorPayload(error, 'Failed to extract document.', 'ai');
+      res.status(payload.status).json({ error: payload.error, code: payload.code });
     }
   },
 );
@@ -1473,7 +1469,8 @@ studioRouter.post('/studio/export-preview', requireAuth, async (req: AuthRequest
     res.send(exported.buffer);
   } catch (error) {
     console.error('Export preview error:', error);
-    res.status(500).json({ error: 'Failed to export question paper.' });
+    const payload = resolveApiErrorPayload(error, 'Failed to export question paper.', 'pdf');
+    res.status(payload.status).json({ error: payload.error, code: payload.code });
   }
 });
 
@@ -1524,7 +1521,8 @@ studioRouter.post('/studio/papers/:id/export', requireAuth, async (req: AuthRequ
     res.send(exported.buffer);
   } catch (error) {
     console.error('Export saved paper error:', error);
-    res.status(500).json({ error: 'Failed to export saved question paper.' });
+    const payload = resolveApiErrorPayload(error, 'Failed to export saved question paper.', 'pdf');
+    res.status(payload.status).json({ error: payload.error, code: payload.code });
   }
 });
 

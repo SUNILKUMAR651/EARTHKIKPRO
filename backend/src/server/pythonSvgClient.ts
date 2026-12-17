@@ -41,7 +41,16 @@ const PYTHON_PORT = (() => {
 })();
 
 const PYTHON_BASE_URL = `http://127.0.0.1:${PYTHON_PORT}`;
-const INTERNAL_TOKEN = crypto.randomBytes(24).toString('hex');
+const INTERNAL_TOKEN =
+  (process.env['PYTHON_SVG_INTERNAL_TOKEN'] || '').trim() ||
+  crypto
+    .createHmac(
+      'sha256',
+      process.env['SESSION_SECRET'] || process.env['DATABASE_URL'] || WORKSPACE_ROOT,
+    )
+    .update('earthpuls-python-svg-loopback-v1')
+    .digest('hex')
+    .slice(0, 48);
 
 let pyProc: ChildProcess | null = null;
 let startPromise: Promise<boolean> | null = null;
@@ -111,6 +120,10 @@ export async function getPythonSvgHealth(timeoutMs = 1800): Promise<PythonSvgHea
 }
 
 export async function ensurePythonSvgServiceRunning(): Promise<boolean> {
+  // Check first if an external/systemd Python FastAPI service is already listening on 127.0.0.1:8001
+  const existingHealth = await getPythonSvgHealth(750);
+  if (existingHealth.ok) return true;
+
   if (pyProc && !pyProc.killed && pyProc.exitCode === null) {
     const h = await getPythonSvgHealth(900);
     if (h.ok) return true;

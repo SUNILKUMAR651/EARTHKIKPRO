@@ -421,19 +421,33 @@ export const AuthGate: React.FC<AuthGateProps> = ({
               {(errorCategory === 'unauthorized-domain' ||
                 errorCategory === 'sms-region-disabled' ||
                 errorCategory === 'phone-provider-disabled' ||
-                errorCategory === 'billing-required') &&
+                errorCategory === 'billing-required' ||
+                errorCategory === 'quota-exceeded') &&
                 mode === 'login' && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      clearError();
-                      setLoginTab('email');
-                    }}
-                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-teal-700 dark:text-teal-400 hover:underline cursor-pointer"
-                  >
-                    <Mail className="w-3.5 h-3.5" />
-                    <span>Sign in with Email &amp; Password instead</span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-0.5">
+                    {errorCategory !== 'unauthorized-domain' && (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleGoogleSignIn()}
+                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-teal-700 dark:text-teal-400 hover:underline cursor-pointer disabled:opacity-60"
+                      >
+                        <ArrowRight className="w-3.5 h-3.5" />
+                        <span>Continue with Google (Gmail)</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        clearError();
+                        setLoginTab('email');
+                      }}
+                      className="inline-flex items-center gap-1.5 text-xs font-semibold text-teal-700 dark:text-teal-400 hover:underline cursor-pointer"
+                    >
+                      <Mail className="w-3.5 h-3.5" />
+                      <span>Use Email &amp; Password instead</span>
+                    </button>
+                  </div>
                 )}
             </div>
           )}

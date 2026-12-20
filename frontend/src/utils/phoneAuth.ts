@@ -88,6 +88,7 @@ export type FirebaseErrorCategory =
   | 'sms-region-disabled'
   | 'phone-provider-disabled'
   | 'billing-required'
+  | 'quota-exceeded'
   | 'generic';
 
 export interface FirebaseErrorDetails {
@@ -110,7 +111,7 @@ function extractErrorText(error: unknown): { code: string; message: string } {
 }
 
 /**
- * Classifies Firebase Auth errors so the UI can show pinpoint setup actions (e.g. Copy Domain or SMS Region Policy).
+ * Classifies Firebase Auth errors so the UI can show pinpoint setup actions (e.g. Copy Domain or fallback sign-in buttons).
  */
 export function classifyFirebaseAuthError(error: unknown): FirebaseErrorDetails {
   const { code, message } = extractErrorText(error);
@@ -132,7 +133,7 @@ export function classifyFirebaseAuthError(error: unknown): FirebaseErrorDetails 
     return {
       category: 'sms-region-disabled',
       message:
-        'SMS OTP for India (+91) is currently blocked by your Firebase project’s SMS region policy. Enable India (+91) in Firebase Console → Authentication → Settings → SMS region policy (or add a test phone number under Sign-in method → Phone).',
+        'SMS OTP for India (+91) is currently blocked by your Firebase project’s SMS region policy. Enable India (+91) in Firebase Console → Authentication → Settings → SMS region policy, or sign in with Google (Gmail) / Email & Password.',
     };
   }
 
@@ -144,11 +145,19 @@ export function classifyFirebaseAuthError(error: unknown): FirebaseErrorDetails 
     };
   }
 
+  if (code === 'auth/quota-exceeded') {
+    return {
+      category: 'quota-exceeded',
+      message:
+        'Daily SMS OTP limit (10/day) has been reached on this Firebase project. Add a Blaze billing account in Firebase Console to raise the SMS limit, or sign in immediately with Google (Gmail) or Email & Password.',
+    };
+  }
+
   if (code === 'auth/billing-not-enabled') {
     return {
       category: 'billing-required',
       message:
-        'Live SMS OTP requires Blaze billing or test phone numbers configured in Firebase Console → Authentication → Sign-in method → Phone.',
+        'Live SMS OTP for new mobile numbers requires a Firebase Blaze (pay-as-you-go) billing account on earthkikpro. Please sign in immediately with Google (Gmail) or Email & Password instead.',
     };
   }
 
@@ -170,7 +179,7 @@ export function mapFirebaseAuthError(error: unknown): string {
     lowerMsg.includes('sms unable to be sent') ||
     (code === 'auth/operation-not-allowed' && lowerMsg.includes('sms'))
   ) {
-    return 'SMS OTP for India (+91) is not enabled in your Firebase project yet. Enable India (+91) in Firebase Console → Authentication → Settings → SMS region policy (or add a test phone number under Sign-in method → Phone).';
+    return 'SMS OTP for India (+91) is not enabled in your Firebase project yet. Enable India (+91) in Firebase Console → Authentication → Settings → SMS region policy, or sign in with Google (Gmail) / Email & Password.';
   }
 
   switch (code) {
@@ -192,12 +201,16 @@ export function mapFirebaseAuthError(error: unknown): string {
       return 'Incorrect OTP code. Please check the SMS and try again.';
     case 'auth/code-expired':
       return 'This OTP has expired. Click Resend OTP to receive a fresh code.';
+    case 'auth/quota-exceeded':
+      return 'Daily SMS OTP quota reached. Please sign in with Google (Gmail) or Email & Password instead.';
     case 'auth/too-many-requests':
       return 'Too many attempts from this device. Please wait a few minutes before retrying.';
     case 'auth/captcha-check-failed':
-      return 'reCAPTCHA verification failed. Please retry sending the OTP.';
+    case 'auth/invalid-app-credential':
+    case 'auth/missing-app-credential':
+      return 'Security verification (reCAPTCHA) failed. Please refresh the page and retry, or sign in with Google (Gmail).';
     case 'auth/billing-not-enabled':
-      return 'SMS OTP requires Blaze billing or test phone numbers configured in Firebase Console (Authentication → Sign-in method → Phone).';
+      return 'Live SMS OTP requires Firebase Blaze billing. Please sign in with Google (Gmail) or Email & Password instead.';
     case 'auth/network-request-failed':
       return 'Network error while connecting to Firebase. Check your internet connection and retry.';
     default:

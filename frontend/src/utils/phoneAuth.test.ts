@@ -47,4 +47,16 @@ test('validates 6-digit OTP codes and classifies Firebase Console setup errors a
   });
   assert.equal(regionErr.category, 'sms-region-disabled');
   assert.ok(regionErr.message.includes('SMS region policy'));
+
+  const billingErr = classifyFirebaseAuthError({ code: 'auth/billing-not-enabled' });
+  assert.equal(billingErr.category, 'billing-required');
+  assert.ok(billingErr.message.includes('Google (Gmail)'));
+
+  const quotaErr = classifyFirebaseAuthError({ code: 'auth/quota-exceeded' });
+  assert.equal(quotaErr.category, 'quota-exceeded');
+  assert.ok(quotaErr.message.includes('10/day'));
+
+  assert.ok(
+    mapFirebaseAuthError({ code: 'auth/invalid-app-credential' }).includes('reCAPTCHA'),
+  );
 });

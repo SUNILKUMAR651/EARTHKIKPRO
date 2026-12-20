@@ -156,7 +156,7 @@ async function generateFastUnicodePdf(
   return new Promise<Buffer>((resolve, reject) => {
     const doc = new PDFDocument({
       size: 'A4',
-      margins: { top: 58, bottom: 54, left: 46, right: 46 },
+      margins: { top: 44, bottom: 40, left: 42, right: 42 },
       bufferPages: true,
       compress: true,
       info: {
@@ -272,10 +272,12 @@ async function generateFastUnicodePdf(
 
     const pageWidth = doc.page.width;
     const pageHeight = doc.page.height;
-    const contentWidth = pageWidth - 92;
+    const marginX = 42;
+    const contentWidth = pageWidth - marginX * 2;
+    const bottomLimit = pageHeight - 42;
 
     const ensureSpace = (minHeight: number) => {
-      if (doc.y + minHeight > pageHeight - 62) {
+      if (doc.y + minHeight > bottomLimit) {
         doc.addPage();
       }
     };
@@ -287,34 +289,61 @@ async function generateFastUnicodePdf(
     ) => {
       const rendered = renderVisualToRaster(visual, 960);
       if (!rendered) return;
-      const availW = pageWidth - 46 - baseLeftX;
-      const maxImgW = Math.min(availW - 16, 400);
+      const availW = pageWidth - marginX - baseLeftX;
+      const maxImgW = Math.min(availW - 14, 380);
+      const maxImgH = 165;
       let drawW = maxImgW;
       let drawH = (rendered.height / Math.max(rendered.width, 1)) * drawW;
-      if (drawH > 220) {
-        drawH = 220;
+      if (drawH > maxImgH) {
+        drawH = maxImgH;
         drawW = (rendered.width / Math.max(rendered.height, 1)) * drawH;
       }
-      const boxH = drawH + 14;
-      ensureSpace(boxH + 28);
-      doc.y += 4;
+
+      const capLine = cleanPdfText(`चित्र / Figure: ${caption || 'Solution Diagram'}`);
+      const capH = measureRichPdfHeight(capLine, {
+        width: availW,
+        fontSize: 8.2,
+        lineGap: 1.2,
+      });
+      const boxPad = 12;
+      const overhead = boxPad + 3 + capH + 8;
+      const remaining = bottomLimit - doc.y;
+
+      // Scale down proportionally when meaningful space remains so pages fill down to the footer
+      if (drawH + overhead > remaining) {
+        if (remaining >= 96) {
+          const fitH = Math.max(58, remaining - overhead);
+          if (fitH < drawH) {
+            drawH = fitH;
+            drawW = (rendered.width / Math.max(rendered.height, 1)) * drawH;
+            if (drawW > maxImgW) {
+              drawW = maxImgW;
+              drawH = (rendered.height / Math.max(rendered.width, 1)) * drawW;
+            }
+          }
+        } else {
+          doc.addPage();
+        }
+      }
+
+      const boxH = drawH + boxPad;
+      doc.y += 3;
       const boxTop = doc.y;
-      const boxW = Math.min(availW, drawW + 16);
+      const boxW = Math.min(availW, drawW + 14);
       const boxX = baseLeftX + Math.max(0, (availW - boxW) / 2);
       try {
         doc.rect(boxX, boxTop, boxW, boxH).fillAndStroke('#FFFFFF', '#CBD5E1');
         const imgX = boxX + (boxW - drawW) / 2;
-        doc.image(rendered.buffer, imgX, boxTop + 7, { width: drawW, height: drawH });
-        doc.y = boxTop + boxH + 4;
-        const capLine = cleanPdfText(`चित्र / Figure: ${caption || 'Solution Diagram'}`);
+        doc.image(rendered.buffer, imgX, boxTop + 6, { width: drawW, height: drawH });
+        doc.y = boxTop + boxH + 3;
         drawRichPdfText(capLine, baseLeftX, doc.y, {
           width: availW,
-          fontSize: 8.4,
+          fontSize: 8.2,
           color: '#475569',
           align: 'center',
-          lineGap: 1.5,
+          lineGap: 1.2,
         });
-        doc.y += 6;
+        doc.y += 4;
       } catch {
         // Skip corrupt diagram buffer gracefully without aborting PDF generation
       }
@@ -322,25 +351,25 @@ async function generateFastUnicodePdf(
 
     // Title Banner
     const titleText = cleanPdfText(config.title || 'Practice Question Set');
-    doc.rect(46, 54, contentWidth, 3).fill('#0D9488');
-    doc.y = 66;
+    doc.rect(marginX, 42, contentWidth, 3).fill('#0D9488');
+    doc.y = 51;
 
-    drawRichPdfText(titleText, 46, doc.y, {
+    drawRichPdfText(titleText, marginX, doc.y, {
       width: contentWidth,
-      fontSize: 16,
+      fontSize: 15,
       color: '#0F172A',
       bold: true,
     });
 
     const subtitle = `${items.length} Questions${config.includeAnswers && !config.separateAnswerKey ? '  •  With Answers' : ''}${config.includeExplanations && !config.separateAnswerKey ? ' & Explanations' : ''}${config.separateAnswerKey ? '  •  Separate Answer Key' : ''}`;
-    drawRichPdfText(subtitle, 46, doc.y + 3, {
+    drawRichPdfText(subtitle, marginX, doc.y + 2, {
       width: contentWidth,
-      fontSize: 9,
+      fontSize: 8.8,
       color: '#64748B',
     });
 
-    doc.moveTo(46, doc.y + 8).lineTo(pageWidth - 46, doc.y + 8).lineWidth(0.6).strokeColor('#CBD5E1').stroke();
-    doc.y += 18;
+    doc.moveTo(marginX, doc.y + 6).lineTo(pageWidth - marginX, doc.y + 6).lineWidth(0.6).strokeColor('#CBD5E1').stroke();
+    doc.y += 14;
 
     // Questions Loop
     items.forEach((q, i) => {
@@ -356,24 +385,24 @@ async function generateFastUnicodePdf(
         width: contentWidth,
         fontSize: 10.5,
         bold: true,
-        lineGap: 2.5,
+        lineGap: 2.2,
       });
-      ensureSpace(Math.min(qHeight + 68, 160));
+      ensureSpace(Math.min(Math.max(qHeight, 22) + 18, 56));
 
-      drawRichPdfText(leadStem, 46, doc.y, {
+      drawRichPdfText(leadStem, marginX, doc.y, {
         width: contentWidth,
         fontSize: 10.5,
         color: '#0F172A',
         bold: true,
-        lineGap: 2.5,
+        lineGap: 2.2,
       });
-      doc.y += 4;
+      doc.y += 3;
 
       const startBlockIdx = firstTextIdx === 0 ? 1 : 0;
       for (let bIdx = startBlockIdx; bIdx < stemBlocks.length; bIdx++) {
         const blk = stemBlocks[bIdx];
         if (blk.kind === 'table' && blk.headers.length > 0) {
-          const tblLeft = 56;
+          const tblLeft = marginX + 10;
           const tblW = contentWidth - 10;
           const colCount = blk.headers.length;
           const colW = tblW / colCount;
@@ -390,44 +419,44 @@ async function generateFastUnicodePdf(
                 width: Math.max(colW - 10, 24),
                 fontSize: 9.1,
                 bold: isHeader,
-                lineGap: 1.8,
+                lineGap: 1.6,
               });
-              if (ch + 8 > maxCellH) maxCellH = ch + 8;
+              if (ch + 7 > maxCellH) maxCellH = ch + 7;
             }
-            ensureSpace(Math.min(maxCellH + 6, 120));
+            ensureSpace(Math.min(maxCellH + 2, 54));
             const yRow = doc.y;
             for (let cIdx = 0; cIdx < colCount; cIdx++) {
               const cellX = tblLeft + cIdx * colW;
               const fill = isHeader ? '#E6F4F1' : rIdx % 2 === 1 ? '#FFFFFF' : '#F8FAFC';
               doc.rect(cellX, yRow, colW, maxCellH).fillAndStroke(fill, '#CBD5E1');
               const cellStr = cleanPdfText(row[cIdx] || '');
-              drawRichPdfText(cellStr, cellX + 5, yRow + 4, {
+              drawRichPdfText(cellStr, cellX + 5, yRow + 3.5, {
                 width: Math.max(colW - 10, 24),
                 fontSize: 9.1,
                 color: isHeader ? '#0F172A' : '#1E293B',
                 bold: isHeader,
-                lineGap: 1.8,
+                lineGap: 1.6,
               });
             }
             doc.y = yRow + maxCellH;
           }
-          doc.y += 4;
+          doc.y += 3;
         } else if (blk.kind === 'text') {
           const lineH = measureRichPdfHeight(blk.text, {
             width: contentWidth - 10,
             fontSize: 9.8,
             bold: true,
-            lineGap: 2,
+            lineGap: 1.8,
           });
-          ensureSpace(Math.min(lineH + 10, 120));
-          drawRichPdfText(blk.text, 56, doc.y, {
+          ensureSpace(Math.min(lineH + 2, 34));
+          drawRichPdfText(blk.text, marginX + 10, doc.y, {
             width: contentWidth - 10,
             fontSize: 9.8,
             color: '#0F172A',
             bold: true,
-            lineGap: 2,
+            lineGap: 1.8,
           });
-          doc.y += 3;
+          doc.y += 2;
         }
       }
       doc.y += 2;
@@ -442,18 +471,18 @@ async function generateFastUnicodePdf(
           width: contentWidth - 18,
           fontSize: 9.8,
           bold: isCorrectInline,
-          lineGap: 2,
+          lineGap: 1.8,
         });
-        ensureSpace(optH + 6);
+        ensureSpace(Math.min(optH + 2, 38));
 
-        drawRichPdfText(optLine, 60, doc.y, {
+        drawRichPdfText(optLine, marginX + 14, doc.y, {
           width: contentWidth - 18,
           fontSize: 9.8,
           color: isCorrectInline ? '#0F766E' : '#334155',
           bold: isCorrectInline,
-          lineGap: 2,
+          lineGap: 1.8,
         });
-        doc.y += 2.5;
+        doc.y += 2;
       }
 
       // Inline Answer
@@ -463,17 +492,17 @@ async function generateFastUnicodePdf(
           width: contentWidth - 12,
           fontSize: 9.8,
           bold: true,
-          lineGap: 2,
+          lineGap: 1.8,
         });
-        ensureSpace(ansH + 10);
+        ensureSpace(ansH + 4);
 
-        doc.y += 3;
-        drawRichPdfText(ansLine, 46, doc.y, {
+        doc.y += 2;
+        drawRichPdfText(ansLine, marginX, doc.y, {
           width: contentWidth,
           fontSize: 9.8,
           color: '#0D9488',
           bold: true,
-          lineGap: 2,
+          lineGap: 1.8,
         });
       }
 
@@ -483,16 +512,16 @@ async function generateFastUnicodePdf(
       ) => {
         if (parsedExp.lead) {
           const leadH = measureRichPdfHeight(parsedExp.lead, {
-            width: pageWidth - 46 - baseLeftX,
+            width: pageWidth - marginX - baseLeftX,
             fontSize: 9.1,
-            lineGap: 2,
+            lineGap: 1.8,
           });
-          ensureSpace(Math.min(leadH + 8, 120));
+          ensureSpace(Math.min(leadH + 2, 36));
           drawRichPdfText(parsedExp.lead, baseLeftX, doc.y, {
-            width: pageWidth - 46 - baseLeftX,
+            width: pageWidth - marginX - baseLeftX,
             fontSize: 9.1,
             color: '#1E293B',
-            lineGap: 2,
+            lineGap: 1.8,
           });
           doc.y += 2;
         }
@@ -501,19 +530,19 @@ async function generateFastUnicodePdf(
           if (item.kind === 'heading') {
             const headLine = item.text ? `${item.title}: ${item.text}` : `${item.title}:`;
             const hH = measureRichPdfHeight(headLine, {
-              width: pageWidth - 46 - baseLeftX,
+              width: pageWidth - marginX - baseLeftX,
               fontSize: 9.1,
               bold: true,
-              lineGap: 2,
+              lineGap: 1.8,
             });
-            ensureSpace(Math.min(hH + 10, 120));
-            doc.y += 2;
+            ensureSpace(Math.min(hH + 4, 36));
+            doc.y += 1.5;
             drawRichPdfText(headLine, baseLeftX, doc.y, {
-              width: pageWidth - 46 - baseLeftX,
+              width: pageWidth - marginX - baseLeftX,
               fontSize: 9.1,
               color: '#0F766E',
               bold: true,
-              lineGap: 2,
+              lineGap: 1.8,
             });
             doc.y += 1.5;
             continue;
@@ -521,12 +550,12 @@ async function generateFastUnicodePdf(
 
           if (item.kind === 'table' && item.headers && item.rows && item.headers.length > 0) {
             const tblLeft = baseLeftX;
-            const tblW = pageWidth - 46 - tblLeft;
+            const tblW = pageWidth - marginX - tblLeft;
             const colCount = item.headers.length;
             const colW = tblW / colCount;
             const allRows = [item.headers, ...item.rows];
 
-            doc.y += 3;
+            doc.y += 2.5;
             for (let rIdx = 0; rIdx < allRows.length; rIdx++) {
               const row = allRows[rIdx];
               const isHeader = rIdx === 0;
@@ -537,28 +566,28 @@ async function generateFastUnicodePdf(
                   width: Math.max(colW - 8, 24),
                   fontSize: 8.4,
                   bold: isHeader,
-                  lineGap: 1.5,
+                  lineGap: 1.4,
                 });
-                if (ch + 8 > maxCellH) maxCellH = ch + 8;
+                if (ch + 7 > maxCellH) maxCellH = ch + 7;
               }
-              ensureSpace(Math.min(maxCellH + 6, 120));
+              ensureSpace(Math.min(maxCellH + 2, 54));
               const yRow = doc.y;
               for (let cIdx = 0; cIdx < colCount; cIdx++) {
                 const cellX = tblLeft + cIdx * colW;
                 const fill = isHeader ? '#E6F4F1' : rIdx % 2 === 1 ? '#FFFFFF' : '#F8FAFC';
                 doc.rect(cellX, yRow, colW, maxCellH).fillAndStroke(fill, '#CBD5E1');
                 const cellStr = cleanPdfText(row[cIdx] || '');
-                drawRichPdfText(cellStr, cellX + 4, yRow + 4, {
+                drawRichPdfText(cellStr, cellX + 4, yRow + 3.5, {
                   width: Math.max(colW - 8, 24),
                   fontSize: 8.4,
                   color: isHeader ? '#0F172A' : '#334155',
                   bold: isHeader,
-                  lineGap: 1.5,
+                  lineGap: 1.4,
                 });
               }
               doc.y = yRow + maxCellH;
             }
-            doc.y += 4;
+            doc.y += 3;
             continue;
           }
 
@@ -575,13 +604,13 @@ async function generateFastUnicodePdf(
             const markerStr = cleanPdfText(item.marker || '1');
             const markerX = baseLeftX + 10;
             const textX = baseLeftX + 26;
-            const availW = pageWidth - 46 - textX;
+            const availW = pageWidth - marginX - textX;
             const lineH = measureRichPdfHeight(item.text, {
               width: availW,
               fontSize: 9.1,
-              lineGap: 2,
+              lineGap: 1.8,
             });
-            ensureSpace(Math.min(lineH + 6, 120));
+            ensureSpace(lineH <= 42 ? lineH + 2 : 30);
             const rowY = doc.y;
             drawRichPdfText(markerStr, markerX, rowY, {
               width: 12,
@@ -595,9 +624,9 @@ async function generateFastUnicodePdf(
               width: availW,
               fontSize: 9.1,
               color: '#1E293B',
-              lineGap: 2,
+              lineGap: 1.8,
             });
-            doc.y += 2;
+            doc.y += 1.5;
             continue;
           }
 
@@ -610,16 +639,16 @@ async function generateFastUnicodePdf(
           const leftX = item.kind === 'subpoint' ? baseLeftX + 18 : baseLeftX + 6;
           const lineText = `${prefix}${item.text}`;
           const lineH = measureRichPdfHeight(lineText, {
-            width: pageWidth - 46 - leftX,
+            width: pageWidth - marginX - leftX,
             fontSize: 9,
-            lineGap: 2,
+            lineGap: 1.8,
           });
-          ensureSpace(Math.min(lineH + 6, 120));
+          ensureSpace(Math.min(lineH + 2, 34));
           drawRichPdfText(lineText, leftX, doc.y, {
-            width: pageWidth - 46 - leftX,
+            width: pageWidth - marginX - leftX,
             fontSize: 9,
             color: '#334155',
-            lineGap: 2,
+            lineGap: 1.8,
           });
           doc.y += 1.5;
         }
@@ -630,47 +659,47 @@ async function generateFastUnicodePdf(
         const parsedExp = parsePointWiseExplanation(cleanPdfText(q.explanation));
         const hasStructuredLines = Boolean(parsedExp.lead) || parsedExp.items.length > 0;
         if (hasStructuredLines) {
-          doc.y += 4;
-          ensureSpace(34);
-          drawRichPdfText('Solution:', 50, doc.y, {
+          doc.y += 3;
+          ensureSpace(26);
+          drawRichPdfText('Solution:', marginX + 4, doc.y, {
             width: contentWidth - 8,
             fontSize: 9.4,
             color: '#0F172A',
             bold: true,
-            lineGap: 2,
+            lineGap: 1.8,
           });
+          doc.y += 1.5;
+          renderPdfStructuredItems(parsedExp, marginX + 8);
           doc.y += 2;
-          renderPdfStructuredItems(parsedExp, 54);
-          doc.y += 4;
         }
       }
 
       // Subtle divider between MCQs
-      doc.y += 6;
-      if (doc.y < pageHeight - 66 && i < items.length - 1) {
+      doc.y += 4;
+      if (doc.y < bottomLimit - 8 && i < items.length - 1) {
         doc
-          .moveTo(46, doc.y)
-          .lineTo(pageWidth - 46, doc.y)
+          .moveTo(marginX, doc.y)
+          .lineTo(pageWidth - marginX, doc.y)
           .lineWidth(0.4)
           .strokeColor('#E2E8F0')
           .stroke();
-        doc.y += 10;
+        doc.y += 7;
       }
     });
 
     // Optional Separate Answer Key + Point-wise Discussion Section (Exam Book Mode)
     if (config.separateAnswerKey) {
       doc.addPage();
-      doc.rect(46, 54, contentWidth, 3).fill('#0D9488');
-      doc.y = 66;
-      drawRichPdfText('ANSWER KEY', 46, doc.y, {
+      doc.rect(marginX, 42, contentWidth, 3).fill('#0D9488');
+      doc.y = 51;
+      drawRichPdfText('ANSWER KEY', marginX, doc.y, {
         width: contentWidth,
         fontSize: 14,
         color: '#0F172A',
         bold: true,
         align: 'center',
       });
-      doc.y += 12;
+      doc.y += 10;
 
       // Compact 5-column bordered Answer Key table (like competitive exam booklets)
       const cols = 5;
@@ -679,11 +708,11 @@ async function generateFastUnicodePdf(
       const totalRows = Math.ceil(items.length / cols);
 
       for (let r = 0; r < totalRows; r++) {
-        ensureSpace(rowH + 6);
+        ensureSpace(rowH + 4);
         const yTop = doc.y;
         for (let c = 0; c < cols; c++) {
           const idx = r * cols + c;
-          const cellX = 46 + c * colW;
+          const cellX = marginX + c * colW;
           doc
             .rect(cellX, yTop, colW, rowH)
             .fillAndStroke(r % 2 === 0 ? '#F8FAFC' : '#FFFFFF', '#CBD5E1');
@@ -705,17 +734,23 @@ async function generateFastUnicodePdf(
       }
 
       if (config.includeExplanations && items.some((q) => Boolean(q.explanation?.trim()))) {
-        doc.addPage();
-        doc.rect(46, 54, contentWidth, 3).fill('#0D9488');
-        doc.y = 66;
-        drawRichPdfText('DISCUSSION (Point-wise Solutions)', 46, doc.y, {
+        if (bottomLimit - doc.y < 140) {
+          doc.addPage();
+          doc.rect(marginX, 42, contentWidth, 3).fill('#0D9488');
+          doc.y = 51;
+        } else {
+          doc.y += 18;
+          doc.rect(marginX, doc.y, contentWidth, 2).fill('#0D9488');
+          doc.y += 10;
+        }
+        drawRichPdfText('DISCUSSION (Point-wise Solutions)', marginX, doc.y, {
           width: contentWidth,
-          fontSize: 14,
+          fontSize: 13.5,
           color: '#0F172A',
           bold: true,
           align: 'center',
         });
-        doc.y += 12;
+        doc.y += 10;
 
         items.forEach((q, i) => {
           const num = getDisplayNum(q, i, config.numberingMode);
@@ -727,18 +762,18 @@ async function generateFastUnicodePdf(
             width: contentWidth,
             fontSize: 9.8,
             bold: true,
-            lineGap: 2,
+            lineGap: 1.8,
           });
-          ensureSpace(Math.min(headerH + 28, 130));
+          ensureSpace(Math.min(headerH + 16, 58));
 
-          drawRichPdfText(headerLine, 46, doc.y, {
+          drawRichPdfText(headerLine, marginX, doc.y, {
             width: contentWidth,
             fontSize: 9.8,
             color: '#0F172A',
             bold: true,
-            lineGap: 2,
+            lineGap: 1.8,
           });
-          doc.y += 3;
+          doc.y += 2.5;
 
           for (const item of parsedExp.items) {
             if (item.kind === 'heading') {
@@ -747,27 +782,27 @@ async function generateFastUnicodePdf(
                 width: contentWidth - 8,
                 fontSize: 9.1,
                 bold: true,
-                lineGap: 2,
+                lineGap: 1.8,
               });
-              ensureSpace(Math.min(hH + 8, 120));
-              doc.y += 2;
-              drawRichPdfText(headLine, 52, doc.y, {
+              ensureSpace(Math.min(hH + 4, 36));
+              doc.y += 1.5;
+              drawRichPdfText(headLine, marginX + 6, doc.y, {
                 width: contentWidth - 8,
                 fontSize: 9.1,
                 color: '#0F766E',
                 bold: true,
-                lineGap: 2,
+                lineGap: 1.8,
               });
               doc.y += 1.5;
               continue;
             }
             if (item.kind === 'table' && item.headers && item.rows && item.headers.length > 0) {
-              const tblLeft = 52;
+              const tblLeft = marginX + 6;
               const tblW = contentWidth - 8;
               const colCount = item.headers.length;
               const colW = tblW / colCount;
               const allRows = [item.headers, ...item.rows];
-              doc.y += 3;
+              doc.y += 2.5;
               for (let rIdx = 0; rIdx < allRows.length; rIdx++) {
                 const row = allRows[rIdx];
                 const isHeader = rIdx === 0;
@@ -778,49 +813,49 @@ async function generateFastUnicodePdf(
                     width: Math.max(colW - 8, 24),
                     fontSize: 8.4,
                     bold: isHeader,
-                    lineGap: 1.5,
+                    lineGap: 1.4,
                   });
-                  if (ch + 8 > maxCellH) maxCellH = ch + 8;
+                  if (ch + 7 > maxCellH) maxCellH = ch + 7;
                 }
-                ensureSpace(Math.min(maxCellH + 6, 120));
+                ensureSpace(Math.min(maxCellH + 2, 54));
                 const yRow = doc.y;
                 for (let cIdx = 0; cIdx < colCount; cIdx++) {
                   const cellX = tblLeft + cIdx * colW;
                   const fill = isHeader ? '#E6F4F1' : rIdx % 2 === 1 ? '#FFFFFF' : '#F8FAFC';
                   doc.rect(cellX, yRow, colW, maxCellH).fillAndStroke(fill, '#CBD5E1');
                   const cellStr = cleanPdfText(row[cIdx] || '');
-                  drawRichPdfText(cellStr, cellX + 4, yRow + 4, {
+                  drawRichPdfText(cellStr, cellX + 4, yRow + 3.5, {
                     width: Math.max(colW - 8, 24),
                     fontSize: 8.4,
                     color: isHeader ? '#0F172A' : '#334155',
                     bold: isHeader,
-                    lineGap: 1.5,
+                    lineGap: 1.4,
                   });
                 }
                 doc.y = yRow + maxCellH;
               }
-              doc.y += 4;
+              doc.y += 3;
               continue;
             }
             if (item.kind === 'diagram' && (item.imageDataUrl || item.svg)) {
               drawPdfDiagram(
                 { svg: item.svg, imageDataUrl: item.imageDataUrl },
                 item.caption || item.text || 'Solution Diagram',
-                52,
+                marginX + 6,
               );
               continue;
             }
             if (item.kind === 'numbered') {
               const markerStr = cleanPdfText(item.marker || '1');
-              const markerX = 62;
-              const textX = 78;
-              const availW = pageWidth - 46 - textX;
+              const markerX = marginX + 16;
+              const textX = marginX + 32;
+              const availW = pageWidth - marginX - textX;
               const bH = measureRichPdfHeight(item.text, {
                 width: availW,
                 fontSize: 9.1,
-                lineGap: 2,
+                lineGap: 1.8,
               });
-              ensureSpace(Math.min(bH + 6, 120));
+              ensureSpace(bH <= 42 ? bH + 2 : 30);
               const rowY = doc.y;
               drawRichPdfText(markerStr, markerX, rowY, {
                 width: 12,
@@ -834,9 +869,9 @@ async function generateFastUnicodePdf(
                 width: availW,
                 fontSize: 9.1,
                 color: '#1E293B',
-                lineGap: 2,
+                lineGap: 1.8,
               });
-              doc.y += 2;
+              doc.y += 1.5;
               continue;
             }
             const prefix =
@@ -845,32 +880,32 @@ async function generateFastUnicodePdf(
                 : item.kind === 'subpoint'
                   ? `${item.marker || '–'} `
                   : '';
-            const leftX = item.kind === 'subpoint' ? 70 : 58;
+            const leftX = item.kind === 'subpoint' ? marginX + 24 : marginX + 12;
             const bulletText = `${prefix}${item.text}`;
             const bH = measureRichPdfHeight(bulletText, {
-              width: pageWidth - 46 - leftX,
+              width: pageWidth - marginX - leftX,
               fontSize: 9,
-              lineGap: 2,
+              lineGap: 1.8,
             });
-            ensureSpace(Math.min(bH + 6, 120));
+            ensureSpace(Math.min(bH + 2, 34));
             drawRichPdfText(bulletText, leftX, doc.y, {
-              width: pageWidth - 46 - leftX,
+              width: pageWidth - marginX - leftX,
               fontSize: 9,
               color: '#334155',
-              lineGap: 2,
+              lineGap: 1.8,
             });
             doc.y += 1.5;
           }
 
-          doc.y += 5;
-          if (doc.y < pageHeight - 66 && i < items.length - 1) {
+          doc.y += 4;
+          if (doc.y < bottomLimit - 8 && i < items.length - 1) {
             doc
-              .moveTo(46, doc.y)
-              .lineTo(pageWidth - 46, doc.y)
+              .moveTo(marginX, doc.y)
+              .lineTo(pageWidth - marginX, doc.y)
               .lineWidth(0.35)
               .strokeColor('#E2E8F0')
               .stroke();
-            doc.y += 7;
+            doc.y += 6;
           }
         });
       }
@@ -889,7 +924,7 @@ async function generateFastUnicodePdf(
       doc.page.margins = { top: 0, bottom: 0, left: 0, right: 0 };
 
       if (headerStr) {
-        drawRichPdfText(headerStr, 46, 24, {
+        drawRichPdfText(headerStr, marginX, 18, {
           width: contentWidth * 0.68,
           fontSize: 8.5,
           color: '#64748B',
@@ -897,7 +932,7 @@ async function generateFastUnicodePdf(
         });
       }
       if (watermarkStr) {
-        drawRichPdfText(watermarkStr, 46, 24, {
+        drawRichPdfText(watermarkStr, marginX, 18, {
           width: contentWidth,
           fontSize: 8.5,
           color: '#94A3B8',
@@ -907,14 +942,14 @@ async function generateFastUnicodePdf(
       }
 
       doc
-        .moveTo(46, pageHeight - 40)
-        .lineTo(pageWidth - 46, pageHeight - 40)
+        .moveTo(marginX, pageHeight - 32)
+        .lineTo(pageWidth - marginX, pageHeight - 32)
         .lineWidth(0.5)
         .strokeColor('#E2E8F0')
         .stroke();
 
       if (footerStr) {
-        drawRichPdfText(footerStr, 46, pageHeight - 31, {
+        drawRichPdfText(footerStr, marginX, pageHeight - 23, {
           width: contentWidth * 0.72,
           fontSize: 8.5,
           color: '#64748B',
@@ -923,7 +958,7 @@ async function generateFastUnicodePdf(
       }
       if (config.showPageNumbers) {
         const pageLabel = `Page ${p + 1} of ${totalPages}`;
-        drawRichPdfText(pageLabel, 46, pageHeight - 31, {
+        drawRichPdfText(pageLabel, marginX, pageHeight - 23, {
           width: contentWidth,
           fontSize: 8.5,
           color: '#64748B',

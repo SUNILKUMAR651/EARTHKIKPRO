@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import mammoth from 'mammoth';
-import { extractText } from 'unpdf';
+import { extractText, getDocumentProxy } from 'unpdf';
 import { generateExportFile, type ExportConfig, type ExportQuestionItem } from './exporters';
 
 const SAMPLE_ITEMS: ExportQuestionItem[] = [
@@ -713,5 +713,78 @@ test('exports Image-1 dotless numbered solutions (1 ..., 2 ..., 9 ...) and Image
   assert.ok(txtDiscussionStr.includes('  9 इसलिए विकल्प A'), 'TXT Discussion should emit dotless "  9 ..."');
 });
 
+test('fills non-final PDF pages cleanly down to the footer without half-blank diagram or question breaks', async () => {
+  const diagramSvg = [
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360">',
+    '<rect width="640" height="360" fill="#FFFFFF"/>',
+    '<circle cx="320" cy="180" r="95" fill="#E0F2FE" stroke="#0284C7" stroke-width="3"/>',
+    '<text x="320" y="186" text-anchor="middle" font-size="18" fill="#0F172A">Force Diagram</text>',
+    '</svg>',
+  ].join('');
 
+  const items: ExportQuestionItem[] = Array.from({ length: 8 }, (_, idx) => ({
+    originalNumber: String(idx + 1),
+    sequenceIndex: idx,
+    questionText: [
+      'निम्नलिखित कथनों पर विचार कीजिए:',
+      '1. बल, वेग और त्वरण सदिश राशियाँ हैं।',
+      '2. दाब, ऊर्जा और कार्य अदिश राशियाँ हैं।',
+      '3. विद्युत धारा में दिशा होने पर भी यह अदिश राशि है।',
+      '4. सदिश राशियाँ हमेशा एकल विमीय होती हैं।',
+    ].join('\n'),
+    options: [
+      { key: 'A', text: 'केवल 1 और 2' },
+      { key: 'B', text: 'केवल 1, 2 और 3' },
+      { key: 'C', text: 'केवल 2 और 4' },
+      { key: 'D', text: 'सभी कथन सही हैं' },
+    ],
+    correctOption: 'B',
+    correctAnswerText: 'केवल 1, 2 और 3',
+    explanation: [
+      '1 मूल अवधारणा: भौतिक राशियों को परिमाण और दिशा के आधार पर वर्गीकृत किया जाता है।',
+      '2 कथन 1 सही है क्योंकि बल, वेग और त्वरण में परिमाण और दिशा दोनों होती हैं।',
+      '3 कथन 2 सही है क्योंकि दाब, ऊर्जा और कार्य अदिश राशियाँ हैं।',
+      '4 कथन 3 सही है क्योंकि विद्युत धारा सदिश योग के नियम का पालन नहीं करती।',
+      '5 कथन 4 असत्य है क्योंकि सदिश राशियाँ त्रिविमीय अंतरिक्ष में भी कार्य करती हैं।',
+      '6 अतः सही उत्तर विकल्प B है।',
+      ...(idx < 3 ? ['', '```diagram', 'caption: बल एवं सदिश आरेख', diagramSvg, '```'] : []),
+    ].join('\n'),
+    subject: 'Physics',
+    topic: 'Scalars and Vectors',
+    difficulty: 'Medium',
+    language: 'Hindi',
+    reviewStatus: 'approved',
+  }));
 
+  const res = await generateExportFile(items, {
+    title: 'Dense Page Fill Test',
+    format: 'pdf',
+    includeAnswers: true,
+    includeExplanations: true,
+    separateAnswerKey: false,
+    numberingMode: 'original',
+    headerText: 'Dense Page Fill Test',
+    footerText: 'Exported from Earthpuls',
+    watermarkText: 'Earthpuls',
+    showPageNumbers: true,
+  });
+
+  const doc = await getDocumentProxy(new Uint8Array(res.buffer));
+  assert.ok(doc.numPages >= 3, `Expected multi-page PDF, got ${doc.numPages}`);
+
+  for (let p = 1; p < doc.numPages; p++) {
+    const page = await doc.getPage(p);
+    const vp = page.getViewport({ scale: 1 });
+    const tc = await page.getTextContent();
+    let minBodyY = vp.height;
+    for (const item of tc.items as Array<{ str?: string; transform: number[] }>) {
+      const s = (item.str || '').trim();
+      if (!s) continue;
+      const y = item.transform[5];
+      if (y < 36 || y > vp.height - 34) continue;
+      if (y < minBodyY) minBodyY = y;
+    }
+    const fillPct = ((vp.height - 44 - minBodyY) / (vp.height - 44 - 36)) * 100;
+    assert.ok(fillPct >= 86, `Expected page ${p}/${doc.numPages} to be densely filled (>=86%), got ${fillPct.toFixed(1)}%`);
+  }
+});

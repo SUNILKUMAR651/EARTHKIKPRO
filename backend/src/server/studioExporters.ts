@@ -249,7 +249,7 @@ async function generateStudioPdf(
 
     const pageWidth = doc.page.width - doc.page.margins.left - doc.page.margins.right;
     const leftX = doc.page.margins.left;
-    const bottomLimit = doc.page.height - doc.page.margins.bottom - 18;
+    const bottomLimit = doc.page.height - doc.page.margins.bottom - 10;
     const totalMarks = questions.reduce((acc, q) => acc + (q.marks || 0), 0) || paper.totalMarks;
 
     const pickFontForLine = (line: string, bold = false) => {
@@ -582,7 +582,9 @@ async function generateStudioPdf(
       questions.forEach((q, idx) => {
         const diagBuf = diagramBuffers.get(idx);
         const estH = measureQuestionHeight(q, Boolean(diagBuf));
-        if (doc.y + estH > bottomLimit && doc.y > colTopY + 10) {
+        const remainingCol = bottomLimit - doc.y;
+        const canFit = doc.y + estH <= bottomLimit;
+        if (!canFit && doc.y > colTopY + 10 && (estH <= 185 || remainingCol < 64)) {
           switchToNextColumnOrPage();
         }
 
@@ -690,7 +692,7 @@ async function generateStudioPdf(
       const lineSpacing = layout === 'bilingual_split' ? 3 : 2;
 
       questions.forEach((q, idx) => {
-        ensureSpace(72);
+        ensureSpace(46);
         if (q.sectionId && q.sectionId !== lastSectionId) {
           lastSectionId = q.sectionId;
           const sec = sectionMap.get(q.sectionId);
@@ -753,10 +755,16 @@ async function generateStudioPdf(
         const diagBuf = diagramBuffers.get(idx);
         if (diagBuf) {
           try {
-            ensureSpace(150);
-            doc.moveDown(0.25);
-            doc.image(diagBuf, leftX + 20, doc.y, { fit: [260, 140] });
-            doc.y += 144;
+            const remaining = bottomLimit - doc.y;
+            let fitH = 140;
+            if (remaining < 148 && remaining >= 88) {
+              fitH = Math.max(76, remaining - 10);
+            } else if (remaining < 88) {
+              ensureSpace(148);
+            }
+            doc.moveDown(0.2);
+            doc.image(diagBuf, leftX + 20, doc.y, { fit: [260, fitH] });
+            doc.y += fitH + 4;
           } catch {
             // Skip malformed diagram raster cleanly without failing PDF export
           }

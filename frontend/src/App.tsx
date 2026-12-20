@@ -589,7 +589,7 @@ export default function App() {
           )}
           {activePage === 'ai-models' && <ApiAndModelsPage section="models" onNotify={notify} />}
           {activePage === 'api-management' && <ApiAndModelsPage section="api" onNotify={notify} />}
-          {activePage === 'team' && <TeamManagementPage onNotify={notify} />}
+          {activePage === 'team' && <TeamManagementPage currentUserRole={profile.role} onNotify={notify} />}
           {activePage === 'audit-logs' && <AuditLogsPage onNotify={notify} />}
           {activePage === 'system-health' && <SystemHealthPage onNotify={notify} />}
           {activePage === 'settings' && (

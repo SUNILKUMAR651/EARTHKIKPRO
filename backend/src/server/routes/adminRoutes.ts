@@ -239,13 +239,23 @@ adminRouter.patch('/team/:id', requireAuth, requirePermission('manage_team'), as
       return;
     }
 
+    if (target.role === 'super_admin' && profile.role !== 'super_admin') {
+      res.status(403).json({ error: 'Only a Super Admin can modify a Super Admin account.' });
+      return;
+    }
+
     const updates: Record<string, unknown> = { updatedAt: new Date() };
     if (typeof req.body?.role === 'string') {
-      if (!canAssignRole(profile.role, req.body.role)) {
+      const roleCheck = z.enum(['super_admin', 'admin', 'manager', 'reviewer', 'member']).safeParse(req.body.role);
+      if (!roleCheck.success) {
+        res.status(400).json({ error: 'Invalid role value.' });
+        return;
+      }
+      if (!canAssignRole(profile.role, roleCheck.data)) {
         res.status(403).json({ error: 'Insufficient role privilege to assign this role.' });
         return;
       }
-      updates.role = req.body.role;
+      updates.role = roleCheck.data;
     }
     if (req.body?.status === 'active' || req.body?.status === 'suspended') {
       updates.status = req.body.status;

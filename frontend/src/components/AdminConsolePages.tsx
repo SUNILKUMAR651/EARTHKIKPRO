@@ -30,7 +30,11 @@ interface TeamMemberRow extends UserProfile {
   usage: { requests: number; tokens: number; costUsd: number };
 }
 
-export const TeamManagementPage: React.FC<AdminProps> = ({ onNotify }) => {
+interface TeamManagementProps extends AdminProps {
+  currentUserRole?: UserRole;
+}
+
+export const TeamManagementPage: React.FC<TeamManagementProps> = ({ currentUserRole, onNotify }) => {
   const [members, setMembers] = useState<TeamMemberRow[]>([]);
   const [invitations, setInvitations] = useState<Array<{ id: number; email: string; role: string; token: string; expiresAt: string }>>([]);
   const [inviteEmail, setInviteEmail] = useState('');
@@ -167,6 +171,7 @@ export const TeamManagementPage: React.FC<AdminProps> = ({ onNotify }) => {
               <option value="reviewer">Reviewer</option>
               <option value="manager">Manager</option>
               <option value="admin">Admin</option>
+              {currentUserRole === 'super_admin' && <option value="super_admin">Super Admin</option>}
             </select>
             <button
               type="submit"
@@ -247,6 +252,7 @@ export const TeamManagementPage: React.FC<AdminProps> = ({ onNotify }) => {
                 <option value="reviewer">Reviewer</option>
                 <option value="manager">Manager</option>
                 <option value="admin">Admin</option>
+                {currentUserRole === 'super_admin' && <option value="super_admin">Super Admin</option>}
               </select>
               <button
                 type="submit"
@@ -288,7 +294,9 @@ export const TeamManagementPage: React.FC<AdminProps> = ({ onNotify }) => {
                       onChange={(e) => void updateMember(m.id, { role: e.target.value })}
                       className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-slate-100"
                     >
-                      <option value="super_admin">Super Admin</option>
+                      {(currentUserRole === 'super_admin' || m.role === 'super_admin') && (
+                        <option value="super_admin">Super Admin</option>
+                      )}
                       <option value="admin">Admin</option>
                       <option value="manager">Manager</option>
                       <option value="reviewer">Reviewer</option>

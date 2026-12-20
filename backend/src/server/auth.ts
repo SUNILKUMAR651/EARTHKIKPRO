@@ -267,7 +267,10 @@ export async function resolveOrProvisionFirebaseProfile(decoded: {
       : rawPhone;
 
   const defaultOrg = await ensureDefaultOrganization();
-  const superAdminEmail = (process.env['SUPER_ADMIN_EMAIL'] || '').toLowerCase().trim();
+  const superAdminEmails = (process.env['SUPER_ADMIN_EMAIL'] || '')
+    .split(',')
+    .map((entry) => entry.toLowerCase().trim())
+    .filter(Boolean);
 
   // Check if user exists by uid or resolved email
   let [existing] = await db.select().from(profiles).where(eq(profiles.uid, decoded.uid)).limit(1);
@@ -278,7 +281,7 @@ export async function resolveOrProvisionFirebaseProfile(decoded: {
   let activeUser = existing;
   if (!activeUser) {
     // Public sign-ins never automatically receive admin privileges unless SUPER_ADMIN_EMAIL matches
-    const role = superAdminEmail && rawEmail && rawEmail === superAdminEmail ? 'super_admin' : 'member';
+    const role = rawEmail && superAdminEmails.includes(rawEmail) ? 'super_admin' : 'member';
     const displayName =
       decoded.name?.trim() ||
       (formattedPhone ? formattedPhone : resolvedEmail.split('@')[0]);

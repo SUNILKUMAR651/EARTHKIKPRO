@@ -19,7 +19,9 @@ import {
 import PDFDocument from 'pdfkit';
 import {
   formatExplanationPlainLines,
+  formatQuestionNumberLabel,
   parsePointWiseExplanation,
+  parseQuestionStemBlocks,
 } from '../utils/explanationFormatter.ts';
 import {
   cleanMathForDocumentExport,
@@ -590,63 +592,55 @@ async function generateStudioPdf(
 
         const colX = colIdx === 0 ? leftX : leftX + colWidth + colGap;
         const qNum = q.questionNumber || String(idx + 1);
+        const qLabel = formatQuestionNumberLabel(qNum);
 
         if (q.passageText?.trim()) {
           drawText(`Passage: ${q.passageText}`, colX, colWidth, { fontSize: 8, color: '#334155', lineGap: 1 });
         }
 
-        drawText(`${qNum}. ${q.questionText}`, colX, colWidth, {
+        const stemLines = parseQuestionStemBlocks(q.questionText);
+        const leadStem =
+          stemLines[0]?.kind === 'text' ? `${qLabel} ${stemLines[0].text}` : qLabel;
+        drawText(leadStem, colX, colWidth, {
           fontSize: 8.8,
           bold: true,
           color: '#0F172A',
           lineGap: 1.2,
         });
-
-        if (q.options.length > 0) {
-          const cleanOpts = q.options.map((o) => ({
-            key: o.key,
-            text: cleanMathForDocumentExport(o.text),
-          }));
-          const allShort = cleanOpts.length <= 4 && cleanOpts.every((o) => o.text.length <= 10);
-          const pairFit = cleanOpts.length <= 4 && cleanOpts.every((o) => o.text.length <= 24);
-
-          if (allShort) {
-            const subW = (colWidth - 6) / cleanOpts.length;
-            const rowY = doc.y + 1;
-            cleanOpts.forEach((o, oi) => {
-              const txt = `(${o.key}) ${o.text}`;
-              doc.font(pickFontForLine(txt, false)).fontSize(8.3).fillColor('#1E293B').text(txt, colX + 6 + oi * subW, rowY, {
-                width: subW - 2,
-                lineBreak: false,
-              });
+        for (let sIdx = stemLines[0]?.kind === 'text' ? 1 : 0; sIdx < stemLines.length; sIdx++) {
+          const blk = stemLines[sIdx];
+          if (blk.kind === 'text') {
+            drawText(blk.text, colX + 4, colWidth - 4, {
+              fontSize: 8.5,
+              bold: true,
+              color: '#0F172A',
+              lineGap: 1.2,
             });
-            doc.y = rowY + 13;
-          } else if (pairFit) {
-            const halfW = (colWidth - 6) / 2;
-            for (let r = 0; r < cleanOpts.length; r += 2) {
-              const rowY = doc.y + 1;
-              const o1 = `(${cleanOpts[r].key}) ${cleanOpts[r].text}`;
-              doc.font(pickFontForLine(o1, false)).fontSize(8.3).fillColor('#1E293B').text(o1, colX + 6, rowY, {
-                width: halfW - 3,
-              });
-              const y1 = doc.y;
-              if (cleanOpts[r + 1]) {
-                const o2 = `(${cleanOpts[r + 1].key}) ${cleanOpts[r + 1].text}`;
-                doc.font(pickFontForLine(o2, false)).fontSize(8.3).fillColor('#1E293B').text(o2, colX + 6 + halfW, rowY, {
-                  width: halfW - 3,
-                });
-              }
-              doc.y = Math.max(y1, doc.y);
-            }
           } else {
-            cleanOpts.forEach((o) => {
-              drawText(`(${o.key}) ${o.text}`, colX + 6, colWidth - 6, {
-                fontSize: 8.3,
+            drawText(`| ${blk.headers.join(' | ')} |`, colX + 4, colWidth - 4, {
+              fontSize: 8,
+              bold: true,
+              color: '#0F172A',
+              lineGap: 1,
+            });
+            for (const row of blk.rows) {
+              drawText(`| ${row.join(' | ')} |`, colX + 4, colWidth - 4, {
+                fontSize: 8,
                 color: '#1E293B',
                 lineGap: 1,
               });
-            });
+            }
           }
+        }
+
+        if (q.options.length > 0) {
+          q.options.forEach((o) => {
+            drawText(`${o.key}. ${cleanMathForDocumentExport(o.text)}`, colX + 6, colWidth - 6, {
+              fontSize: 8.3,
+              color: '#1E293B',
+              lineGap: 1,
+            });
+          });
         }
 
         if (diagBuf) {
@@ -660,7 +654,7 @@ async function generateStudioPdf(
         }
 
         if (options.mode === 'paper_with_solutions') {
-          drawText(`Answer: ${cleanAnswerLetter(q.correctAnswer)}`, colX + 4, colWidth - 4, {
+          drawText(`Answer : ${cleanAnswerLetter(q.correctAnswer)}`, colX + 4, colWidth - 4, {
             fontSize: 8.3,
             bold: true,
             color: '#047857',
@@ -726,18 +720,48 @@ async function generateStudioPdf(
           doc.moveDown(0.2);
         }
 
-        drawText(`Q${qNum}. ${q.questionText}${typeTag}   ${marksTag}`, leftX, pageWidth, {
+        const qLabel = formatQuestionNumberLabel(qNum);
+        const stemBlocks = parseQuestionStemBlocks(q.questionText);
+        const firstStemText = stemBlocks[0]?.kind === 'text' ? stemBlocks[0].text : '';
+        drawText(`${qLabel}${firstStemText ? ` ${firstStemText}` : ''}${typeTag}   ${marksTag}`, leftX, pageWidth, {
           fontSize: qFontSize,
           bold: true,
           color: '#0F172A',
           lineGap: lineSpacing,
         });
+        for (let sIdx = stemBlocks[0]?.kind === 'text' ? 1 : 0; sIdx < stemBlocks.length; sIdx++) {
+          const blk = stemBlocks[sIdx];
+          if (blk.kind === 'text') {
+            ensureSpace(16);
+            drawText(blk.text, leftX + 10, pageWidth - 10, {
+              fontSize: 10,
+              bold: true,
+              color: '#0F172A',
+              lineGap: lineSpacing,
+            });
+          } else {
+            ensureSpace(24);
+            drawText(`| ${blk.headers.join(' | ')} |`, leftX + 10, pageWidth - 10, {
+              fontSize: 9,
+              bold: true,
+              color: '#0F172A',
+              lineGap: 1.5,
+            });
+            for (const row of blk.rows) {
+              drawText(`| ${row.join(' | ')} |`, leftX + 10, pageWidth - 10, {
+                fontSize: 9,
+                color: '#1E293B',
+                lineGap: 1.5,
+              });
+            }
+          }
+        }
 
         if (q.options.length > 0) {
           doc.moveDown(0.15);
           q.options.forEach((opt) => {
             ensureSpace(18);
-            drawText(`(${opt.key}) ${opt.text}`, leftX + 16, pageWidth - 16, {
+            drawText(`${opt.key}. ${opt.text}`, leftX + 16, pageWidth - 16, {
               fontSize: 10,
               color: '#1E293B',
               lineGap: lineSpacing,
@@ -772,7 +796,7 @@ async function generateStudioPdf(
 
         if (options.mode === 'paper_with_solutions') {
           doc.moveDown(0.2);
-          drawText(`Answer: ${cleanAnswerLetter(q.correctAnswer)}`, leftX + 12, pageWidth - 12, {
+          drawText(`Answer : ${cleanAnswerLetter(q.correctAnswer)}`, leftX + 12, pageWidth - 12, {
             fontSize: 10,
             bold: true,
             color: '#047857',
@@ -821,7 +845,7 @@ async function generateStudioPdf(
       questions.forEach((q, idx) => {
         ensureSpace(40);
         const qNum = q.questionNumber || String(idx + 1);
-        drawText(`Q${qNum}. Answer: ${cleanAnswerLetter(q.correctAnswer)}`, leftX, pageWidth, {
+        drawText(`${formatQuestionNumberLabel(qNum)} Answer : ${cleanAnswerLetter(q.correctAnswer)}`, leftX, pageWidth, {
           fontSize: 10.5,
           bold: true,
           color: '#047857',
@@ -992,40 +1016,44 @@ async function generateStudioDocx(
         );
       }
 
+      const qLabel = formatQuestionNumberLabel(qNum);
+      const docxStemBlocks = parseQuestionStemBlocks(q.questionText);
+      const firstDocxText = docxStemBlocks[0]?.kind === 'text' ? docxStemBlocks[0].text : '';
       bodyChildren.push(
         new Paragraph({
-          spacing: { before: isTwoCol ? 80 : 120, after: 40 },
+          spacing: { before: isTwoCol ? 80 : 120, after: docxStemBlocks.length > 1 ? 25 : 40 },
           children: buildTextRuns(
             isTwoCol
-              ? `${qNum}. ${q.questionText}`
-              : `Q${qNum}. ${q.questionText}  [${q.marks} ${q.marks === 1 ? 'Mark' : 'Marks'}]`,
+              ? `${qLabel}${firstDocxText ? ` ${firstDocxText}` : ''}`
+              : `${qLabel}${firstDocxText ? ` ${firstDocxText}` : ''}  [${q.marks} ${q.marks === 1 ? 'Mark' : 'Marks'}]`,
             { bold: true, size: isTwoCol ? 19 : 22, color: '0F172A' },
           ),
         }),
       );
-
-      if (isTwoCol && q.options.length > 0 && q.options.every((o) => o.text.length <= 18)) {
-        const inlineOpts = q.options.map((o) => `(${o.key}) ${o.text}`).join('    ');
-        bodyChildren.push(
-          new Paragraph({
-            indent: { left: 160 },
-            spacing: { after: 40 },
-            children: buildTextRuns(inlineOpts, { size: 18, color: '1E293B' }),
-          }),
-        );
-      } else {
-        for (const opt of q.options) {
+      for (let sIdx = docxStemBlocks[0]?.kind === 'text' ? 1 : 0; sIdx < docxStemBlocks.length; sIdx++) {
+        const blk = docxStemBlocks[sIdx];
+        if (blk.kind === 'text') {
           bodyChildren.push(
             new Paragraph({
-              indent: { left: isTwoCol ? 180 : 320 },
-              spacing: { after: 35 },
-              children: buildTextRuns(`(${opt.key}) ${opt.text}`, {
-                size: isTwoCol ? 18 : 21,
-                color: '1E293B',
-              }),
+              indent: { left: isTwoCol ? 140 : 220 },
+              spacing: { after: 25 },
+              children: buildTextRuns(blk.text, { bold: true, size: isTwoCol ? 18 : 21, color: '0F172A' }),
             }),
           );
         }
+      }
+
+      for (const opt of q.options) {
+        bodyChildren.push(
+          new Paragraph({
+            indent: { left: isTwoCol ? 180 : 320 },
+            spacing: { after: 35 },
+            children: buildTextRuns(`${opt.key}. ${opt.text}`, {
+              size: isTwoCol ? 18 : 21,
+              color: '1E293B',
+            }),
+          }),
+        );
       }
 
       const diagBuf = await renderQuestionDiagramPng(q);
@@ -1050,7 +1078,7 @@ async function generateStudioDocx(
           new Paragraph({
             indent: { left: 180 },
             spacing: { before: 50, after: 30 },
-            children: buildTextRuns(`Answer: ${cleanAnswerLetter(q.correctAnswer)}`, {
+            children: buildTextRuns(`Answer : ${cleanAnswerLetter(q.correctAnswer)}`, {
               bold: true,
               size: 19,
               color: '047857',
@@ -1166,7 +1194,7 @@ async function generateStudioDocx(
       keyChildren.push(
         new Paragraph({
           spacing: { before: 100, after: 40 },
-          children: buildTextRuns(`Q${qNum}. Answer: ${cleanAnswerLetter(q.correctAnswer)}`, {
+          children: buildTextRuns(`${formatQuestionNumberLabel(qNum)} Answer : ${cleanAnswerLetter(q.correctAnswer)}`, {
             bold: true,
             size: 21,
             color: '047857',
@@ -1234,17 +1262,27 @@ function generateStudioHtml(
     ? questions
         .map((q, idx) => {
           const num = q.questionNumber || String(idx + 1);
-          const allShort = q.options.length > 0 && q.options.every((o) => o.text.length <= 14);
+          const qLabel = formatQuestionNumberLabel(num);
+          const stemBlocks = parseQuestionStemBlocks(q.questionText);
+          const firstText = stemBlocks[0]?.kind === 'text' ? stemBlocks[0].text : '';
+          const extraStemHtml = stemBlocks
+            .slice(stemBlocks[0]?.kind === 'text' ? 1 : 0)
+            .map((blk) =>
+              blk.kind === 'text'
+                ? `<div class="stem-line">${escapeHtml(blk.text)}</div>`
+                : `<table class="stem-table"><thead><tr>${blk.headers.map((h) => `<th>${escapeHtml(h)}</th>`).join('')}</tr></thead><tbody>${blk.rows.map((r) => `<tr>${r.map((c) => `<td>${escapeHtml(c)}</td>`).join('')}</tr>`).join('')}</tbody></table>`,
+            )
+            .join('');
           const optsHtml = q.options.length
-            ? `<div class="${allShort && isTwoCol ? 'opts-inline' : 'opts'}">${q.options
-                .map((o) => `<span>(${escapeHtml(o.key)}) ${escapeHtml(o.text)}</span>`)
+            ? `<div class="opts">${q.options
+                .map((o) => `<span><strong>${escapeHtml(o.key)}.</strong> ${escapeHtml(o.text)}</span>`)
                 .join('')}</div>`
             : '';
           const diagHtml = q.diagramSvg?.trim().startsWith('<svg')
             ? `<div class="diagram">${q.diagramSvg}</div>`
             : '';
           const solHtml = showInlineSol
-            ? `<div class="answer">Answer: ${escapeHtml(cleanAnswerLetter(q.correctAnswer))}</div>${
+            ? `<div class="answer">Answer : ${escapeHtml(cleanAnswerLetter(q.correctAnswer))}</div>${
                 q.explanation
                   ? `<div class="solution"><strong>Solution:</strong><pre>${escapeHtml(
                       formatExplanationPlainLines(
@@ -1256,9 +1294,10 @@ function generateStudioHtml(
             : '';
           return `<div class="q-card">
             ${q.passageText ? `<div class="passage"><strong>Passage / Case Study:</strong><br/>${escapeHtml(q.passageText)}</div>` : ''}
-            <div class="q-head"><strong>${isTwoCol ? '' : 'Q'}${escapeHtml(num)}. ${escapeHtml(q.questionText)}</strong> ${
+            <div class="q-head"><strong>${escapeHtml(qLabel)}${firstText ? ` ${escapeHtml(firstText)}` : ''}</strong> ${
               isTwoCol ? '' : `<span class="marks">[${q.marks} Marks]</span>`
             }</div>
+            ${extraStemHtml}
             ${optsHtml}
             ${diagHtml}
             ${solHtml}
@@ -1285,7 +1324,7 @@ function generateStudioHtml(
             const sol = formatExplanationPlainLines(
               extractDiagramsFromExplanation(q.explanation).textOnly || q.explanation,
             ).join('\n');
-            return `<div class="q-card"><div class="answer">Q${escapeHtml(num)}. Answer: ${escapeHtml(
+            return `<div class="q-card"><div class="answer">${escapeHtml(formatQuestionNumberLabel(num))} Answer : ${escapeHtml(
               cleanAnswerLetter(q.correctAnswer),
             )}</div>${
               sol ? `<div class="solution"><strong>Solution:</strong><pre>${escapeHtml(sol)}</pre></div>` : ''
@@ -1396,11 +1435,22 @@ function generateStudioTxt(
   if (options.mode !== 'answer_key_only') {
     questions.forEach((q, idx) => {
       const num = q.questionNumber || String(idx + 1);
+      const qLabel = formatQuestionNumberLabel(num);
       if (q.passageText) lines.push(`Passage: ${q.passageText}`);
-      lines.push(`Q${num}. ${q.questionText} [${q.marks} Marks]`);
-      q.options.forEach((o) => lines.push(`  (${o.key}) ${o.text}`));
+      const stemBlocks = parseQuestionStemBlocks(q.questionText);
+      const firstText = stemBlocks[0]?.kind === 'text' ? stemBlocks[0].text : '';
+      lines.push(`${qLabel}${firstText ? ` ${firstText}` : ''} [${q.marks} Marks]`);
+      for (let sIdx = stemBlocks[0]?.kind === 'text' ? 1 : 0; sIdx < stemBlocks.length; sIdx++) {
+        const blk = stemBlocks[sIdx];
+        if (blk.kind === 'text') lines.push(blk.text);
+        else {
+          lines.push(`| ${blk.headers.join(' | ')} |`);
+          for (const row of blk.rows) lines.push(`| ${row.join(' | ')} |`);
+        }
+      }
+      q.options.forEach((o) => lines.push(`${o.key}. ${o.text}`));
       if (options.mode === 'paper_with_solutions') {
-        lines.push(`Answer: ${cleanAnswerLetter(q.correctAnswer)}`);
+        lines.push(`Answer : ${cleanAnswerLetter(q.correctAnswer)}`);
         if (q.explanation) {
           lines.push('Solution:');
           lines.push(...formatExplanationPlainLines(q.explanation).map((l) => `  ${l}`));
@@ -1420,7 +1470,7 @@ function generateStudioTxt(
     lines.push('DETAILED SOLUTIONS');
     lines.push('-'.repeat(40));
     questions.forEach((q, idx) => {
-      lines.push(`Q${q.questionNumber || idx + 1}. Answer: ${cleanAnswerLetter(q.correctAnswer)}`);
+      lines.push(`${formatQuestionNumberLabel(q.questionNumber || idx + 1)} Answer : ${cleanAnswerLetter(q.correctAnswer)}`);
       if (q.explanation) {
         lines.push('Solution:');
         lines.push(...formatExplanationPlainLines(q.explanation).map((l) => `  ${l}`));

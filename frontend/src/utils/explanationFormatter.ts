@@ -248,14 +248,77 @@ const STEM_DUAL_HEADER_RE =
   /^\s*((?:सूची|List|Column|कॉलम)\s*[-–—]?\s*(?:I|1|क|A)(?:\s*\([^)]+\))?)\s+((?:सूची|List|Column|कॉलम)\s*[-–—]?\s*(?:II|2|ख|B)(?:\s*\([^)]+\))?)\s*$/i;
 const STEM_TRAILING_CODE_RE = /\s+((?:सही\s+)?(?:कूट|कोड|Codes?|Code)\s*[:：\-–—]?)\s*$/i;
 
+export function formatQuestionNumberLabel(rawNum: string | number): string {
+  const cleaned = String(rawNum ?? '')
+    .trim()
+    .replace(/^(?:Q(?:uestion)?|प्रश्न)\s*/i, '')
+    .replace(/[.:)\s]+$/g, '')
+    .trim();
+  return `Q${cleaned || '1'}.`;
+}
+
+const INLINE_STMT_SPLIT_RE = /\s+(?=(?:[1-9]|1[0-5])[.)]\s+)/g;
+const STMT_LINE_RE = /^(?:\(([1-9]|1[0-5])\)|([1-9]|1[0-5])[.)])\s+(.+)$/;
+const STMT_BARE_LINE_RE = /^([1-9]|1[0-5])\s+(.+)$/;
+
+function expandStemStatementLines(lines: string[]): string[] {
+  const expanded: string[] = [];
+  for (const line of lines) {
+    if (isPipeTableRow(line) || isPipeSeparatorRow(line) || STEM_PAIRED_ROW_RE.test(line)) {
+      expanded.push(line);
+      continue;
+    }
+    const hasSeq1 = /(?:^|\s)1[.)]\s+/.test(line);
+    const hasSeq2 = /\s+2[.)]\s+/.test(line);
+    if (hasSeq1 && hasSeq2) {
+      const parts = line
+        .split(INLINE_STMT_SPLIT_RE)
+        .map((p) => p.trim())
+        .filter((p) => p.length > 0);
+      if (parts.length >= 2) {
+        expanded.push(...parts);
+        continue;
+      }
+    }
+    expanded.push(line);
+  }
+
+  const hasStmt1 = expanded.some(
+    (l) => /^(?:\(1\)|1[.)]?)\s+/.test(l) && !isPipeTableRow(l) && !STEM_PAIRED_ROW_RE.test(l),
+  );
+  const hasStmt2 = expanded.some(
+    (l) => /^(?:\(2\)|2[.)]?)\s+/.test(l) && !isPipeTableRow(l) && !STEM_PAIRED_ROW_RE.test(l),
+  );
+  if (!hasStmt1 || !hasStmt2) {
+    return expanded;
+  }
+
+  return expanded.map((line) => {
+    if (isPipeTableRow(line) || isPipeSeparatorRow(line) || STEM_PAIRED_ROW_RE.test(line)) {
+      return line;
+    }
+    const m = line.match(STMT_LINE_RE);
+    if (m) {
+      const num = m[1] || m[2];
+      return `${num} ${m[3].trim()}`;
+    }
+    const mb = line.match(STMT_BARE_LINE_RE);
+    if (mb) {
+      return `${mb[1]} ${mb[2].trim()}`;
+    }
+    return line;
+  });
+}
+
 export function parseQuestionStemBlocks(raw: string): QuestionStemBlock[] {
   const normalized = String(raw ?? '').replace(/\r\n/g, '\n').trim();
   if (!normalized) return [];
 
-  const lines = normalized
+  const rawLines = normalized
     .split('\n')
     .map((l) => l.trim())
     .filter((l) => l.length > 0);
+  const lines = expandStemStatementLines(rawLines);
 
   const blocks: QuestionStemBlock[] = [];
 

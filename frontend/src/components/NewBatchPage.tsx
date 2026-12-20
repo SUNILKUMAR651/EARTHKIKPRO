@@ -86,7 +86,7 @@ export const NewBatchPage: React.FC<NewBatchPageProps> = ({
   const [outputLanguage, setOutputLanguage] = useState('Same as original question');
   const [customLanguage, setCustomLanguage] = useState('');
   const [answerFormat, setAnswerFormat] = useState('(A) Option Text');
-  const [optionFormat, setOptionFormat] = useState('(A) (B) (C) (D)');
+  const [optionFormat, setOptionFormat] = useState('A. B. C. D.');
   const [numberingStyle, setNumberingStyle] = useState('preserve');
   const [mathNotation, setMathNotation] = useState('latex');
   const [difficultyTarget, setDifficultyTarget] = useState('auto');
@@ -457,7 +457,7 @@ export const NewBatchPage: React.FC<NewBatchPageProps> = ({
                       {q.options.map((opt, oi) => (
                         <div key={`${opt.key}-${oi}`} className="flex items-center gap-2">
                           <span className="text-xs font-mono font-semibold text-slate-500 w-6">
-                            ({opt.key})
+                            {opt.key}.
                           </span>
                           <input
                             type="text"
@@ -484,7 +484,7 @@ export const NewBatchPage: React.FC<NewBatchPageProps> = ({
                       <div className="space-y-1.5 pt-1">
                         {q.correctOption && (
                           <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
-                            Answer: {q.correctOption}
+                            Answer : {q.correctOption}
                           </div>
                         )}
                         {q.explanation && (
@@ -650,8 +650,8 @@ export const NewBatchPage: React.FC<NewBatchPageProps> = ({
                 onChange={(e) => setOptionFormat(e.target.value)}
                 className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-slate-100"
               >
-                <option value="(A) (B) (C) (D)">(A) (B) (C) (D)</option>
                 <option value="A. B. C. D.">A. B. C. D.</option>
+                <option value="(A) (B) (C) (D)">(A) (B) (C) (D)</option>
                 <option value="क. ख. ग. घ.">क. ख. ग. घ.</option>
               </select>
             </div>

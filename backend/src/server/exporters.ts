@@ -24,6 +24,7 @@ import PDFDocument from 'pdfkit';
 import {
   formatExplanationMarkdownLines,
   formatExplanationPlainLines,
+  formatQuestionNumberLabel,
   parsePointWiseExplanation,
   parseQuestionStemBlocks,
 } from '../utils/explanationFormatter.ts';
@@ -376,10 +377,11 @@ async function generateFastUnicodePdf(
       const num = getDisplayNum(q, i, config.numberingMode);
       const stemBlocks = parseQuestionStemBlocks(cleanPdfText(q.questionText));
       const firstTextIdx = stemBlocks.findIndex((b) => b.kind === 'text');
+      const qLabel = formatQuestionNumberLabel(num);
       const leadStem =
         firstTextIdx === 0 && stemBlocks[0]?.kind === 'text'
-          ? `${num}. ${stemBlocks[0].text}`
-          : `${num}.`;
+          ? `${qLabel} ${stemBlocks[0].text}`
+          : qLabel;
 
       const qHeight = measureRichPdfHeight(leadStem, {
         width: contentWidth,
@@ -463,7 +465,7 @@ async function generateFastUnicodePdf(
 
       // Options
       for (const opt of q.options) {
-        const optLine = cleanPdfText(`(${opt.key}) ${opt.text}`);
+        const optLine = cleanPdfText(`${opt.key}. ${opt.text}`);
         const isCorrectInline =
           config.includeAnswers && !config.separateAnswerKey && opt.key === q.correctOption;
 
@@ -487,7 +489,7 @@ async function generateFastUnicodePdf(
 
       // Inline Answer
       if (config.includeAnswers && !config.separateAnswerKey && q.correctOption) {
-        const ansLine = cleanPdfText(`Answer: ${q.correctOption}`);
+        const ansLine = cleanPdfText(`Answer : ${q.correctOption}`);
         const ansH = measureRichPdfHeight(ansLine, {
           width: contentWidth - 12,
           fontSize: 9.8,
@@ -1159,14 +1161,27 @@ export async function generateExportFile(
 
     items.forEach((q, i) => {
       const num = getDisplayNum(q, i, config.numberingMode);
-      lines.push(`${num}. ${q.questionText}`);
+      const qLabel = formatQuestionNumberLabel(num);
+      const stemBlocks = parseQuestionStemBlocks(q.questionText);
+      const firstText = stemBlocks[0]?.kind === 'text' ? stemBlocks[0].text : '';
+      lines.push(firstText ? `${qLabel} ${firstText}` : qLabel);
+      for (let bIdx = stemBlocks[0]?.kind === 'text' ? 1 : 0; bIdx < stemBlocks.length; bIdx++) {
+        const blk = stemBlocks[bIdx];
+        if (blk.kind === 'text') {
+          lines.push(blk.text);
+        } else if (blk.kind === 'table') {
+          lines.push(`| ${blk.headers.join(' | ')} |`);
+          lines.push(`| ${blk.headers.map(() => '---').join(' | ')} |`);
+          for (const row of blk.rows) lines.push(`| ${row.join(' | ')} |`);
+        }
+      }
       lines.push('');
       for (const opt of q.options) {
-        lines.push(`(${opt.key}) ${opt.text}`);
+        lines.push(`${opt.key}. ${opt.text}`);
       }
       if (config.includeAnswers && !config.separateAnswerKey && q.correctOption) {
         lines.push('');
-        lines.push(`Answer: ${q.correctOption}`);
+        lines.push(`Answer : ${q.correctOption}`);
       }
       if (config.includeExplanations && !config.separateAnswerKey && q.explanation) {
         lines.push('');
@@ -1231,12 +1246,26 @@ export async function generateExportFile(
 
     items.forEach((q, i) => {
       const num = getDisplayNum(q, i, config.numberingMode);
-      lines.push(`### ${num}. ${q.questionText}`, '');
+      const qLabel = formatQuestionNumberLabel(num);
+      const stemBlocks = parseQuestionStemBlocks(q.questionText);
+      const firstText = stemBlocks[0]?.kind === 'text' ? stemBlocks[0].text : '';
+      lines.push(`### ${firstText ? `${qLabel} ${firstText}` : qLabel}`, '');
+      for (let bIdx = stemBlocks[0]?.kind === 'text' ? 1 : 0; bIdx < stemBlocks.length; bIdx++) {
+        const blk = stemBlocks[bIdx];
+        if (blk.kind === 'text') {
+          lines.push(blk.text);
+        } else if (blk.kind === 'table') {
+          lines.push(`| ${blk.headers.join(' | ')} |`);
+          lines.push(`| ${blk.headers.map(() => '---').join(' | ')} |`);
+          for (const row of blk.rows) lines.push(`| ${row.join(' | ')} |`);
+        }
+      }
+      if (stemBlocks.length > 1) lines.push('');
       for (const opt of q.options) {
-        lines.push(`- **(${opt.key})** ${opt.text}`);
+        lines.push(`- **${opt.key}.** ${opt.text}`);
       }
       if (config.includeAnswers && !config.separateAnswerKey && q.correctOption) {
-        lines.push('', `**Answer:** ${q.correctOption}`);
+        lines.push('', `**Answer :** ${q.correctOption}`);
       }
       if (config.includeExplanations && !config.separateAnswerKey && q.explanation) {
         lines.push('', '**Solution:**');
@@ -1337,21 +1366,22 @@ export async function generateExportFile(
     };
 
     const renderStemHtml = (num: string, rawText: string): string => {
+      const qLabel = formatQuestionNumberLabel(num);
       const blocks = parseQuestionStemBlocks(rawText);
-      if (blocks.length === 0) return `<h3>${escapeHtml(num)}.</h3>`;
+      if (blocks.length === 0) return `<h3>${escapeHtml(qLabel)}</h3>`;
       const parts: string[] = [];
       let numbered = false;
       for (const blk of blocks) {
         if (blk.kind === 'text') {
           if (!numbered) {
-            parts.push(`<h3>${escapeHtml(num)}. ${escapeHtml(blk.text)}</h3>`);
+            parts.push(`<h3>${escapeHtml(qLabel)} ${escapeHtml(blk.text)}</h3>`);
             numbered = true;
           } else {
             parts.push(`<p class="stem-line">${escapeHtml(blk.text)}</p>`);
           }
         } else {
           if (!numbered) {
-            parts.push(`<h3>${escapeHtml(num)}.</h3>`);
+            parts.push(`<h3>${escapeHtml(qLabel)}</h3>`);
             numbered = true;
           }
           const thead = `<thead><tr>${blk.headers.map((h) => `<th>${escapeHtml(h)}</th>`).join('')}</tr></thead>`;
@@ -1366,11 +1396,11 @@ export async function generateExportFile(
       .map((q, i) => {
         const num = getDisplayNum(q, i, config.numberingMode);
         const optsHtml = q.options
-          .map((o) => `<li><strong>(${escapeHtml(o.key)})</strong> ${escapeHtml(o.text)}</li>`)
+          .map((o) => `<li><strong>${escapeHtml(o.key)}.</strong> ${escapeHtml(o.text)}</li>`)
           .join('');
         const ansHtml =
           config.includeAnswers && !config.separateAnswerKey && q.correctOption
-            ? `<p class="answer"><strong>Answer:</strong> ${escapeHtml(q.correctOption)}</p>`
+            ? `<p class="answer"><strong>Answer :</strong> ${escapeHtml(q.correctOption)}</p>`
             : '';
         const expHtml =
           config.includeExplanations && !config.separateAnswerKey && q.explanation
@@ -1416,7 +1446,7 @@ export async function generateExportFile(
   .header-note { font-size: 12px; color: #475569; }
   .mcq { margin-bottom: 24px; padding-bottom: 18px; border-bottom: 1px solid #e2e8f0; }
   .mcq h3 { font-size: 16px; margin: 0 0 10px; white-space: pre-line; }
-  ul.options { list-style: none; padding: 0; margin: 0 0 10px; display: grid; grid-template-columns: 1fr 1fr; gap: 6px 24px; }
+  ul.options { list-style: none; padding: 0; margin: 0 0 10px; display: grid; grid-template-columns: 1fr; gap: 5px; }
   .answer { color: #0f766e; margin: 8px 0 6px; font-size: 14px; }
   .explanation { background: #f8fafc; border-left: 3px solid #0d9488; border-top: 1px solid #e2e8f0; border-right: 1px solid #e2e8f0; border-bottom: 1px solid #e2e8f0; padding: 10px 14px; border-radius: 6px; font-size: 14px; color: #334155; }
   .exp-title { font-weight: 700; color: #0f172a; margin-bottom: 4px; font-size: 13px; }
@@ -1721,10 +1751,11 @@ export async function generateExportFile(
       const firstBlock = stemBlocks[0];
       const hasLeadText = firstBlock?.kind === 'text';
 
+      const qLabel = formatQuestionNumberLabel(num);
       children.push(
         new Paragraph({
           children: [
-            ...makeRuns(`${num}. `, { bold: true, size: 23, color: '0F172A' }),
+            ...makeRuns(`${qLabel} `, { bold: true, size: 23, color: '0F172A' }),
             ...(hasLeadText ? makeRuns(firstBlock.text, { bold: true, size: 22, color: '0F172A' }) : []),
           ],
           keepNext: true,
@@ -1808,7 +1839,7 @@ export async function generateExportFile(
         children.push(
           new Paragraph({
             children: [
-              ...makeRuns(`(${opt.key}) `, {
+              ...makeRuns(`${opt.key}. `, {
                 bold: true,
                 size: 21,
                 color: isCorrectInline ? '0F766E' : '0F172A',
@@ -1830,7 +1861,7 @@ export async function generateExportFile(
         children.push(
           new Paragraph({
             children: [
-              ...makeRuns('Answer: ', { bold: true, color: '0F766E', size: 21 }),
+              ...makeRuns('Answer : ', { bold: true, color: '0F766E', size: 21 }),
               ...makeRuns(`${q.correctOption}`, { bold: true, color: '0D9488', size: 21 }),
             ],
             spacing: { before: 90, after: 50 },

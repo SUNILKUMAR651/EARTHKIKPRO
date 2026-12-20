@@ -131,7 +131,7 @@ test('generates Exam Book Word (.docx) with Answer Key grid, 6-section Hindi Dis
   });
 
   const { value: inlineText } = await mammoth.extractRawText({ buffer: inlineDocx.buffer });
-  assert.ok(inlineText.includes('Answer: B'), 'Inline DOCX should show Answer: B');
+  assert.ok(inlineText.includes('Answer : B'), 'Inline DOCX should show Answer : B');
   assert.ok(inlineText.includes('Solution:'), 'Inline DOCX should include Solution heading');
   assert.ok(inlineText.includes('Olympus Mons'), 'Inline DOCX should include point-wise bullets');
   assert.ok(inlineText.includes('उच्चतम न्यायालय'), 'Inline DOCX should render embedded comparison tables');
@@ -615,8 +615,8 @@ test('exports Image-1 dotless numbered solutions (1 ..., 2 ..., 9 ...) and Image
     showPageNumbers: false,
   });
   const { value: docxText } = await mammoth.extractRawText({ buffer: docxInline.buffer });
-  assert.ok(docxText.includes('Answer: A'), 'DOCX inline should show Answer: A without brackets');
-  assert.ok(!docxText.includes('Answer: (A)'), 'DOCX inline must NOT wrap answer key in brackets');
+  assert.ok(docxText.includes('Answer : A'), 'DOCX inline should show Answer : A without brackets');
+  assert.ok(!docxText.includes('Answer : (A)'), 'DOCX inline must NOT wrap answer key in brackets');
   assert.ok(docxText.includes('Solution:'), 'DOCX inline should show Solution:');
   assert.ok(docxText.includes('1 एक मजबूत केंद्र'), 'DOCX should keep dotless "1 ..." marker');
   assert.ok(!docxText.includes('1. एक मजबूत केंद्र'), 'DOCX must NOT emit "1." dot after number');
@@ -655,7 +655,7 @@ test('exports Image-1 dotless numbered solutions (1 ..., 2 ..., 9 ...) and Image
       showPageNumbers: false,
     })
   ).buffer.toString('utf8');
-  assert.ok(htmlStr.includes('<strong>Answer:</strong> A'), 'HTML should show Answer: A without brackets');
+  assert.ok(htmlStr.includes('<strong>Answer :</strong> A'), 'HTML should show Answer : A without brackets');
   assert.ok(htmlStr.includes('<div class="exp-title">Solution:</div>'), 'HTML should show exact Solution: header');
   assert.ok(htmlStr.includes('<strong class="num-marker">1</strong>'), 'HTML should render dotless num-marker');
   assert.ok(!htmlStr.includes('<strong class="num-marker">1.</strong>'));
@@ -674,7 +674,7 @@ test('exports Image-1 dotless numbered solutions (1 ..., 2 ..., 9 ...) and Image
       showPageNumbers: false,
     })
   ).buffer.toString('utf8');
-  assert.ok(mdStr.includes('**Answer:** A'), 'Markdown should emit **Answer:** A without brackets');
+  assert.ok(mdStr.includes('**Answer :** A'), 'Markdown should emit **Answer :** A without brackets');
   assert.ok(mdStr.includes('**Solution:**'), 'Markdown should emit **Solution:**');
   assert.ok(mdStr.includes('  **1** एक मजबूत केंद्र'), 'Markdown should emit dotless **1**');
 
@@ -692,8 +692,8 @@ test('exports Image-1 dotless numbered solutions (1 ..., 2 ..., 9 ...) and Image
       showPageNumbers: false,
     })
   ).buffer.toString('utf8');
-  assert.ok(txtInlineStr.includes('Answer: A\n\nSolution:'), 'TXT inline should emit Answer: A and Solution:');
-  assert.ok(!txtInlineStr.includes('Answer: (A)'), 'TXT must NOT put brackets around A');
+  assert.ok(txtInlineStr.includes('Answer : A\n\nSolution:'), 'TXT inline should emit Answer : A and Solution:');
+  assert.ok(!txtInlineStr.includes('Answer : (A)'), 'TXT must NOT put brackets around A');
 
   const txtDiscussionStr = (
     await generateExportFile(items, {
@@ -787,4 +787,69 @@ test('fills non-final PDF pages cleanly down to the footer without half-blank di
     const fillPct = ((vp.height - 44 - minBodyY) / (vp.height - 44 - 36)) * 100;
     assert.ok(fillPct >= 86, `Expected page ${p}/${doc.numPages} to be densely filled (>=86%), got ${fillPct.toFixed(1)}%`);
   }
+});
+
+test('formats all questions consistently as Q1. / 1 2 3 4 / A. B. C. D. / Answer : A across TXT, HTML, MD, DOCX, and PDF', async () => {
+  const stmtItem: ExportQuestionItem = {
+    originalNumber: '1',
+    sequenceIndex: 0,
+    questionText:
+      'निम्नलिखित कथनों पर विचार कीजिए: 1. पहला कथन 2. दूसरा कथन 3. तीसरा कथन 4. चौथा कथन',
+    options: [
+      { key: 'A', text: 'केवल 1 और 2' },
+      { key: 'B', text: 'केवल 2 और 3' },
+      { key: 'C', text: 'केवल 1, 3 और 4' },
+      { key: 'D', text: 'उपर्युक्त सभी' },
+    ],
+    correctOption: 'A',
+    correctAnswerText: 'केवल 1 और 2',
+    explanation: '1 पहला और दूसरा कथन सही है।\n2 अतः विकल्प A सही है।',
+    subject: 'Polity',
+    topic: 'Statements',
+    difficulty: 'Medium',
+    language: 'Hindi',
+    reviewStatus: 'approved',
+  };
+  const baseCfg = {
+    title: 'Standard Format Test',
+    includeAnswers: true,
+    includeExplanations: true,
+    separateAnswerKey: false,
+    numberingMode: 'original' as const,
+    headerText: '',
+    footerText: '',
+    watermarkText: '',
+    showPageNumbers: false,
+  };
+
+  const txtOut = (await generateExportFile([stmtItem], { ...baseCfg, format: 'txt' })).buffer.toString('utf8');
+  assert.ok(txtOut.includes('Q1. निम्नलिखित कथनों पर विचार कीजिए:'), 'TXT must use Q1. label');
+  assert.ok(txtOut.includes('\n1 पहला कथन\n2 दूसरा कथन\n3 तीसरा कथन\n4 चौथा कथन\n'), 'TXT must put statements 1-4 on separate lines');
+  assert.ok(txtOut.includes('\nA. केवल 1 और 2\nB. केवल 2 और 3\nC. केवल 1, 3 और 4\nD. उपर्युक्त सभी\n'), 'TXT must use A. B. C. D.');
+  assert.ok(txtOut.includes('\nAnswer : A\n'), 'TXT must use Answer : A');
+
+  const htmlOut = (await generateExportFile([stmtItem], { ...baseCfg, format: 'html' })).buffer.toString('utf8');
+  assert.ok(htmlOut.includes('<h3>Q1. '), 'HTML must use Q1.');
+  assert.ok(htmlOut.includes('<strong>A.</strong>'), 'HTML must use A.');
+  assert.ok(htmlOut.includes('<strong>Answer :</strong> A'), 'HTML must use Answer : A');
+  assert.ok(htmlOut.includes('<p class="stem-line">1 पहला कथन</p>'), 'HTML must split statement 1');
+
+  const mdOut = (await generateExportFile([stmtItem], { ...baseCfg, format: 'md' })).buffer.toString('utf8');
+  assert.ok(mdOut.includes('### Q1. '), 'MD must use Q1.');
+  assert.ok(mdOut.includes('- **A.** '), 'MD must use A.');
+  assert.ok(mdOut.includes('**Answer :** A'), 'MD must use Answer : A');
+
+  const docxOut = await generateExportFile([stmtItem], { ...baseCfg, format: 'docx' });
+  const { value: docxText } = await mammoth.extractRawText({ buffer: docxOut.buffer });
+  assert.ok(docxText.includes('Q1. '), 'DOCX must use Q1.');
+  assert.ok(docxText.includes('1 पहला कथन'), 'DOCX must include statement 1');
+  assert.ok(docxText.includes('A. केवल 1 और 2'), 'DOCX must use A.');
+  assert.ok(docxText.includes('Answer : A'), 'DOCX must use Answer : A');
+
+  const pdfOut = await generateExportFile([stmtItem], { ...baseCfg, format: 'pdf' });
+  const extracted = await extractText(new Uint8Array(pdfOut.buffer), { mergePages: true });
+  const pdfText = Array.isArray(extracted.text) ? extracted.text.join('\n') : String(extracted.text || '');
+  assert.ok(pdfText.includes('Q1.'), 'PDF must use Q1.');
+  assert.ok(pdfText.includes('A.'), 'PDF must use A.');
+  assert.ok(pdfText.includes('Answer : A'), 'PDF must use Answer : A');
 });

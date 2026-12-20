@@ -477,7 +477,7 @@ export const BatchMonitorPage: React.FC<BatchMonitorPageProps> = ({
                   <div className="flex items-center gap-3 shrink-0">
                     {q.correctOption && (
                       <span className="text-xs font-mono font-semibold text-teal-700 dark:text-teal-400">
-                        Answer: {q.correctOption}
+                        Answer : {q.correctOption}
                       </span>
                     )}
                     <span
@@ -506,7 +506,7 @@ export const BatchMonitorPage: React.FC<BatchMonitorPageProps> = ({
 
                 {isOpen && (
                   <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2.5 text-sm">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div className="grid grid-cols-1 gap-1.5">
                       {(q.formattedOptionsJson?.length ? q.formattedOptionsJson : q.originalOptionsJson).map(
                         (opt, optIdx) => (
                           <div
@@ -517,7 +517,7 @@ export const BatchMonitorPage: React.FC<BatchMonitorPageProps> = ({
                                 : 'border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
                             }`}
                           >
-                            <span className="font-mono font-semibold mr-1.5">({opt.key})</span>
+                            <span className="font-mono font-semibold mr-1.5">{opt.key}.</span>
                             <MathText text={opt.text} />
                           </div>
                         ),
@@ -526,7 +526,7 @@ export const BatchMonitorPage: React.FC<BatchMonitorPageProps> = ({
 
                     {q.correctOption && (
                       <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
-                        Answer: {q.correctOption}
+                        Answer : {q.correctOption}
                       </div>
                     )}
 

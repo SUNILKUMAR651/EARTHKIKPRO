@@ -423,13 +423,13 @@ export const OnlineTestPlayer: React.FC<OnlineTestPlayerProps> = ({
                 </div>
 
                 {item.options && item.options.length > 0 && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                  <div className="grid grid-cols-1 gap-1.5 text-xs">
                     {item.options.map((opt) => (
                       <div
                         key={opt.key}
                         className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40"
                       >
-                        <span className="font-bold mr-1.5">({opt.key})</span>
+                        <span className="font-bold mr-1.5">{opt.key}.</span>
                         <MathText text={opt.text} />
                       </div>
                     ))}
@@ -444,7 +444,7 @@ export const OnlineTestPlayer: React.FC<OnlineTestPlayerProps> = ({
                     </strong>
                   </span>
                   <span className="text-emerald-700 dark:text-emerald-400 font-bold">
-                    Answer: {formatAnswerBadge(item.correctAnswer)}
+                    Answer : {formatAnswerBadge(item.correctAnswer)}
                   </span>
                 </div>
 

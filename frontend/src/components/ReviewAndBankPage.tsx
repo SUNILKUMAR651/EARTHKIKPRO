@@ -568,7 +568,7 @@ export const ReviewAndBankPage: React.FC<ReviewAndBankPageProps> = ({
                       className="text-teal-600 focus:ring-teal-600"
                     />
                     <span className="font-mono text-xs font-semibold text-slate-600 dark:text-slate-300 w-7">
-                      ({opt.key})
+                      {opt.key}.
                     </span>
                     <input
                       type="text"
@@ -602,7 +602,7 @@ export const ReviewAndBankPage: React.FC<ReviewAndBankPageProps> = ({
                   <div className="mt-2 space-y-1.5">
                     {editCorrectOpt && (
                       <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
-                        Answer: {editCorrectOpt}
+                        Answer : {editCorrectOpt}
                       </div>
                     )}
                     {editExplanation.trim() && (

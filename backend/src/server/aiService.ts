@@ -382,7 +382,7 @@ function buildUserPrompt(input: SolveMCQInput): string {
         subject: input.subject,
         language: input.outputLanguage,
         solution_length: input.solutionLength,
-        output_format: `${input.optionFormat} | Answer: ${input.answerFormat}`,
+        output_format: `${input.optionFormat} | Answer : A`,
       })
     : `Solve and format this ${input.subject} MCQ (${input.solutionLength}) in ${input.outputLanguage}.`;
 
@@ -1314,7 +1314,7 @@ export async function solveMCQChunkWithAI(
 Return ONLY valid JSON of the shape:
 {"items":[{"question_id":number,"formatted_question":string,"formatted_options":[{"key":"A","text":string}],"correct_option":"A|B|C|D|E","correct_answer":string,"explanation":string,"subject":string,"topic":string,"difficulty":"Easy|Medium|Hard","language":"English|Hindi|Bilingual","needs_diagram":boolean,"needs_review":boolean,"validation_warnings":string[],"source_references":string[]}]}
 
-Note: For Match-the-Following (सूची-I / सूची-II or List-I / List-II) questions, ALWAYS format "formatted_question" with a clean 2-column Markdown table + "कूट:"/"Codes:" and ensure "formatted_options" has all 4 crisp code choices (A, B, C, D). Set "needs_diagram": true ONLY when a labeled textbook diagram/picture genuinely helps understand the solution (optics/mirrors/lenses/prism, circuits/magnets, mechanics/projectile/lever, chemistry pH/electrolysis/VSEPR/atom, biology Mendel/pyramid/heart/nephron/neuron/flower/cell, geography Earth/atmosphere/eclipse/volcano/solar system, math geometry/graphs, or cycle flowcharts) — NEVER set true for pure factual Polity/History recall.
+Note: ALWAYS format every MCQ cleanly so numbered statements (1, 2, 3, 4) inside "formatted_question" sit on SEPARATE lines (never merged into one paragraph), keep option text clean without duplicate prefixes (exporters render A. B. C. D. and Answer : A), and for Match-the-Following (सूची-I / सूची-II or List-I / List-II) questions, format "formatted_question" with a clean 2-column Markdown table + "कूट:"/"Codes:" with all 4 code choices (A, B, C, D). Set "needs_diagram": true ONLY when a labeled textbook diagram/picture genuinely helps understand the solution (optics/mirrors/lenses/prism, circuits/magnets, mechanics/projectile/lever, chemistry pH/electrolysis/VSEPR/atom, biology Mendel/pyramid/heart/nephron/neuron/flower/cell, geography Earth/atmosphere/eclipse/volcano/solar system, math geometry/graphs, or cycle flowcharts) — NEVER set true for pure factual Polity/History recall.
 
 Configuration:
 - Target Subject: ${input.subject}

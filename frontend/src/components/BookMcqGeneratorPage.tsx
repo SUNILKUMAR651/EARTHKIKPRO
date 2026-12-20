@@ -1087,7 +1087,7 @@ export const BookMcqGeneratorPage: React.FC<BookMcqGeneratorPageProps> = ({
                             <QuestionStemView text={q.questionText} />
                           </div>
 
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <div className="grid grid-cols-1 gap-1.5">
                             {q.options.map((opt, oi) => {
                               const isCorrect = opt.key === q.correctOption;
                               return (
@@ -1099,7 +1099,7 @@ export const BookMcqGeneratorPage: React.FC<BookMcqGeneratorPageProps> = ({
                                       : 'border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
                                   }`}
                                 >
-                                  <span className="font-mono font-semibold mr-1.5">({opt.key})</span>
+                                  <span className="font-mono font-semibold mr-1.5">{opt.key}.</span>
                                   <MathText text={opt.text} />
                                 </div>
                               );
@@ -1108,7 +1108,7 @@ export const BookMcqGeneratorPage: React.FC<BookMcqGeneratorPageProps> = ({
 
                           {includeAnswers && q.correctOption && (
                             <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
-                              Answer: {q.correctOption}
+                              Answer : {q.correctOption}
                             </div>
                           )}
 

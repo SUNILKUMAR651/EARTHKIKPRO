@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import {
   formatExplanationMarkdownLines,
   formatExplanationPlainLines,
+  formatQuestionNumberLabel,
   parsePointWiseExplanation,
+  parseQuestionStemBlocks,
 } from './explanationFormatter';
 
 test('parses 6-section Hindi exam solution with headings, bullets, subpoints, and comparison table', () => {
@@ -98,5 +100,19 @@ test('parses numbered solution points (1 ..., 2 ..., 3 ...) cleanly without trea
     '  **2** ग्रेटर एस-कैरेक्टर बॉन्ड को छोटा करता है।',
     '  **3** अतः केवल कथन 1 सही है, विकल्प ए से मेल खाता है।',
   ]);
+});
+
+test('formats question labels as Q1. and splits inline numbered statements onto separate dotless lines', () => {
+  assert.equal(formatQuestionNumberLabel('1'), 'Q1.');
+  assert.equal(formatQuestionNumberLabel('Q1.'), 'Q1.');
+  assert.equal(formatQuestionNumberLabel('प्रश्न 374'), 'Q374.');
+
+  const blocks = parseQuestionStemBlocks(
+    'विचार कीजिए: 1. पहला कथन 2. दूसरा कथन 3. तीसरा कथन 4. चौथा कथन',
+  );
+  assert.deepEqual(
+    blocks.map((b) => (b.kind === 'text' ? b.text : '[table]')),
+    ['विचार कीजिए:', '1 पहला कथन', '2 दूसरा कथन', '3 तीसरा कथन', '4 चौथा कथन'],
+  );
 });
 

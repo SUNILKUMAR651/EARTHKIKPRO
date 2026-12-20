@@ -2014,13 +2014,13 @@ export const PaperBuilderWorkspace: React.FC<PaperBuilderWorkspaceProps> = ({
                         <MathText text={q.questionText} />
                       </div>
                       {q.options && q.options.length > 0 && (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                        <div className="grid grid-cols-1 gap-1.5 text-xs">
                           {q.options.map((opt) => (
                             <div
                               key={opt.key}
                               className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40"
                             >
-                              <span className="font-bold mr-1.5">({opt.key})</span>
+                              <span className="font-bold mr-1.5">{opt.key}.</span>
                               <MathText text={opt.text} />
                             </div>
                           ))}
@@ -2028,7 +2028,7 @@ export const PaperBuilderWorkspace: React.FC<PaperBuilderWorkspaceProps> = ({
                       )}
                       {q.correctAnswer && (
                         <div className="text-xs font-bold text-slate-900 dark:text-white">
-                          Answer: {formatAnswerBadge(q.correctAnswer)}
+                          Answer : {formatAnswerBadge(q.correctAnswer)}
                         </div>
                       )}
                       {q.explanation && <ExplanationView text={q.explanation} label="Solution:" />}

@@ -108,7 +108,7 @@ export const StudioDashboard: React.FC<StudioDashboardProps> = ({ data, onNaviga
     {
       id: 'answer-key-gen',
       title: 'Answer Key Generator',
-      description: 'Generate clean Answer: A keys and detailed Solutions in PDF, DOCX, HTML, or TXT.',
+      description: 'Generate clean Answer : A keys and detailed Solutions in PDF, DOCX, HTML, or TXT.',
       icon: KeyRound,
       action: () => onNavigateView('answer-key'),
     },

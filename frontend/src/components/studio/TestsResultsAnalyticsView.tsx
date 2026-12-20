@@ -393,20 +393,20 @@ export const TestsResultsAnalyticsView: React.FC<TestsResultsAnalyticsViewProps>
                       </label>
                     </div>
                     {q.options.length > 0 && (
-                      <div className="pl-6 grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-xs">
+                      <div className="pl-6 grid grid-cols-1 gap-1.5 text-xs">
                         {q.options.map((o) => (
                           <div
                             key={o.key}
                             className="px-2.5 py-1 rounded border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40"
                           >
-                            <strong>({o.key})</strong> <MathText text={o.text} />
+                            <strong>{o.key}.</strong> <MathText text={o.text} />
                           </div>
                         ))}
                       </div>
                     )}
                     {q.correctAnswer && (
                       <div className="pl-6 text-xs font-bold text-slate-900 dark:text-white">
-                        Answer: {formatAnswerBadge(q.correctAnswer)}
+                        Answer : {formatAnswerBadge(q.correctAnswer)}
                       </div>
                     )}
                     {q.explanation && (
@@ -894,7 +894,7 @@ export const TestsResultsAnalyticsView: React.FC<TestsResultsAnalyticsViewProps>
                 {(akPaperDetail.questions || []).map((q, idx) => (
                   <div key={idx} className="space-y-1.5 text-xs">
                     <div className="font-bold text-slate-900 dark:text-white">
-                      Q{idx + 1}. Answer: {formatAnswerBadge(q.correctAnswer)}
+                      Q{idx + 1}. Answer : {formatAnswerBadge(q.correctAnswer)}
                     </div>
                     {q.explanation && <ExplanationView text={q.explanation} label="Solution:" />}
                   </div>

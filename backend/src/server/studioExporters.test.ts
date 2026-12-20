@@ -136,7 +136,9 @@ test('exportQuestionPaperFile renders valid PDF and HTML across all 6 question p
     });
     const htmlStr = htmlOut.buffer.toString('utf8');
     assert.ok(htmlStr.includes('Aryabhatta Science Classes'));
-    assert.ok(htmlStr.includes('Answer: C') || htmlStr.includes('<b>1.</b> C'));
+    assert.ok(htmlStr.includes('Answer : C') || htmlStr.includes('<strong>1.</strong> C'));
+    assert.ok(htmlStr.includes('<strong>Q1.'));
+    assert.ok(htmlStr.includes('<strong>A.</strong>'));
     assert.ok(!htmlStr.includes('(C) Answer:'), 'Answer key should not wrap letter in parentheses');
   }
 });
@@ -158,7 +160,9 @@ test('exportQuestionPaperFile renders valid DOCX and dotless TXT solutions', asy
     mode: 'paper_with_solutions',
   });
   const txt = txtOut.buffer.toString('utf8');
-  assert.ok(txt.includes('Answer: C'));
+  assert.ok(txt.includes('Q1. '));
+  assert.ok(txt.includes('\nA. '));
+  assert.ok(txt.includes('Answer : C'));
   assert.ok(txt.includes('Solution:'));
   assert.ok(txt.includes('  1 12 के अभाज्य गुणनखंड'));
 });

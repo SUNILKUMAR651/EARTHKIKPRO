@@ -359,79 +359,12 @@ export async function resolveOrProvisionFirebaseProfile(decoded: {
   };
 }
 
-let pendingDirectAccess: Promise<{
-  profile: AuthenticatedProfile;
-  organization: typeof organizations.$inferSelect;
-}> | null = null;
-
-async function resolveDirectWorkspaceAccess(): Promise<{
-  profile: AuthenticatedProfile;
-  organization: typeof organizations.$inferSelect;
-}> {
-  if (!pendingDirectAccess) {
-    pendingDirectAccess = (async () => {
-      const org = await ensureDefaultOrganization();
-      const orgProfiles = await db
-        .select()
-        .from(profiles)
-        .where(eq(profiles.organizationId, org.id));
-
-      let activeUser =
-        orgProfiles.find((p) => p.status === 'active' && p.role === 'super_admin') ??
-        orgProfiles.find((p) => p.status === 'active') ??
-        (await db.select().from(profiles).limit(1))[0];
-
-      if (!activeUser) {
-        const [created] = await db
-          .insert(profiles)
-          .values({
-            uid: 'workspace-operator',
-            email: 'admin@earthpuls.local',
-            fullName: 'Workspace Admin',
-            displayName: 'Workspace Admin',
-            role: 'super_admin',
-            organizationId: org.id,
-            status: 'active',
-            emailVerified: true,
-          })
-          .onConflictDoNothing({ target: profiles.email })
-          .returning();
-
-        activeUser =
-          created ??
-          (await db.select().from(profiles).where(eq(profiles.email, 'admin@earthpuls.local')).limit(1))[0];
-      }
-
-      if (!activeUser) {
-        throw new Error('Unable to resolve workspace profile.');
-      }
-
-      await ensureUserLimits(activeUser.id);
-      const userOrg =
-        activeUser.organizationId === org.id
-          ? org
-          : (await resolveUserOrganization(activeUser.organizationId)) ?? org;
-
-      return {
-        profile: sanitizeProfile(activeUser),
-        organization: userOrg,
-      };
-    })().finally(() => {
-      pendingDirectAccess = null;
-    });
-  }
-  return pendingDirectAccess;
-}
-
 export async function requireAuth(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
   const { token: rawToken, source } = extractRequestToken(req);
 
   try {
     if (!rawToken) {
-      const workspace = await resolveDirectWorkspaceAccess();
-      req.profile = workspace.profile;
-      req.organization = workspace.organization;
-      next();
+      res.status(401).json({ error: 'Authentication required. Please sign in.' });
       return;
     }
 

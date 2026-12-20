@@ -8,6 +8,7 @@ import {
 } from './lib/firestoreSync.ts';
 import { ApiError, apiFetch, setSessionToken } from './lib/api.ts';
 import { Sidebar } from './components/Sidebar.tsx';
+import { AuthGate } from './components/AuthGate.tsx';
 import { OverviewPage } from './components/OverviewPage.tsx';
 import { NewBatchPage } from './components/NewBatchPage.tsx';
 import { BookMcqGeneratorPage } from './components/BookMcqGeneratorPage.tsx';
@@ -63,6 +64,8 @@ export default function App() {
     watermarkText: 'Earthpuls',
   });
   const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [needsBootstrap, setNeedsBootstrap] = useState(false);
+  const [authInitialError, setAuthInitialError] = useState<string | null>(null);
   const [activePage, setActivePage] = useState<PageId>('overview');
   const [activeBatchId, setActiveBatchId] = useState<number | null>(null);
   const [draftRawText, setDraftRawText] = useState('');
@@ -108,6 +111,30 @@ export default function App() {
     const gen = ++authGenRef.current;
     setBootError(null);
     try {
+      const status = await apiFetch<{
+        needsBootstrap: boolean;
+        authenticated: boolean;
+        organization?: { name: string; tagline?: string; primaryColor?: string };
+      }>('/api/auth/status');
+      if (gen !== authGenRef.current) return;
+
+      setNeedsBootstrap(Boolean(status.needsBootstrap));
+      if (status.organization) {
+        setOrganization((prev) => ({
+          ...prev,
+          name: status.organization?.name || prev.name,
+          tagline: status.organization?.tagline || prev.tagline,
+          primaryColor: status.organization?.primaryColor || prev.primaryColor,
+        }));
+      }
+
+      if (!status.authenticated) {
+        setSessionToken(null);
+        setProfile(null);
+        setUnreadCount(0);
+        return;
+      }
+
       const me = await apiFetch<{
         profile: UserProfile;
         organization: Organization;
@@ -117,8 +144,16 @@ export default function App() {
       setProfile(me.profile);
       if (me.organization) setOrganization(me.organization);
       setUnreadCount(me.unreadNotifications || 0);
+      setAuthInitialError(null);
     } catch (err) {
       if (gen !== authGenRef.current) return;
+      if (err instanceof ApiError && err.status === 401) {
+        setSessionToken(null);
+        setProfile(null);
+        setUnreadCount(0);
+        setBootError(null);
+        return;
+      }
       setProfile(null);
       setBootError({
         message:
@@ -156,10 +191,29 @@ export default function App() {
     });
   }, []);
 
+  const handleAuthenticated = useCallback(
+    (nextProfile: UserProfile, nextOrg?: Organization) => {
+      setProfile(nextProfile);
+      if (nextOrg) setOrganization(nextOrg);
+      setNeedsBootstrap(false);
+      setAuthInitialError(null);
+      setBootError(null);
+      setBootLoading(false);
+      void apiFetch<{ unreadNotifications: number }>('/api/auth/me')
+        .then((me) => setUnreadCount(me.unreadNotifications || 0))
+        .catch(() => {
+          // Non-blocking badge refresh
+        });
+    },
+    [],
+  );
+
   const handleSignOut = async () => {
     setSessionToken(null);
+    setProfile(null);
     setUnreadCount(0);
     setBootError(null);
+    setAuthInitialError(null);
     setActivePage('overview');
     setActiveBatchId(null);
     try {
@@ -248,7 +302,7 @@ export default function App() {
     );
   }
 
-  if (bootError || !profile) {
+  if (bootError) {
     return (
       <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#0F172A] flex items-center justify-center p-6">
         <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4 shadow-xs">
@@ -261,9 +315,9 @@ export default function App() {
                 Unable to initialize workspace
               </h1>
               <p className="text-sm text-slate-600 dark:text-slate-400 mt-1 leading-relaxed">
-                {bootError?.message || 'Unable to connect to workspace API.'}
+                {bootError.message || 'Unable to connect to workspace API.'}
               </p>
-              {bootError?.code && (
+              {bootError.code && (
                 <p className="text-xs font-mono text-slate-500 dark:text-slate-400 mt-2">
                   Error code: {bootError.code}
                 </p>
@@ -286,6 +340,18 @@ export default function App() {
           </div>
         </div>
       </div>
+    );
+  }
+
+  if (!profile) {
+    return (
+      <AuthGate
+        needsBootstrap={needsBootstrap}
+        orgName={organization.name}
+        orgTagline={organization.tagline}
+        initialError={authInitialError}
+        onAuthenticated={handleAuthenticated}
+      />
     );
   }
 

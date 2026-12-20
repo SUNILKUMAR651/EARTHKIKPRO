@@ -107,6 +107,22 @@ describe('Authentication & RBAC enforcement', () => {
     assert.equal(mock.getStatus(), 401);
   });
 
+  it('returns HTTP 401 when no bearer token or session cookie is supplied', async () => {
+    const req = {
+      headers: {},
+      query: {},
+    } as unknown as AuthRequest;
+    const mock = createMockResponse();
+    let nextCalled = false;
+
+    await requireAuth(req, mock.res, () => {
+      nextCalled = true;
+    });
+
+    assert.equal(nextCalled, false);
+    assert.equal(mock.getStatus(), 401);
+  });
+
   it('returns HTTP 401 when requirePermission is called without a profile', () => {
     const middleware = requirePermission('manage_team');
     const req = {} as unknown as AuthRequest;

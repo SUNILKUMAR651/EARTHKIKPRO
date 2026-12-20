@@ -1,4 +1,3 @@
-import { GoogleGenAI } from '@google/genai';
 import { safeParseAIJson } from '../utils/mcqParser.ts';
 import { normalizeBareLatexOutsideDelimiters } from '../utils/mathSanitizer.ts';
 import { questionBenefitsFromDiagram, upsertDiagramInExplanation } from '../utils/diagramHelper.ts';
@@ -14,6 +13,7 @@ import {
   generateSolutionDiagramWithAI,
   AIProviderError,
   classifyProviderError,
+  getGeminiClient,
   resolveGeminiApiKey,
 } from './aiService.ts';
 import {
@@ -21,25 +21,6 @@ import {
   DEFAULT_GROQ_MODEL,
   isGroqConfigured,
 } from './visualGenerators.ts';
-
-function getGeminiClient(): GoogleGenAI {
-  const apiKey = resolveGeminiApiKey();
-  if (!apiKey) {
-    throw new AIProviderError(
-      'unconfigured',
-      'Google Gemini API key is not configured. Set GEMINI_API_KEY in AI Studio Secrets or in your server .env file and restart the server.',
-      false,
-    );
-  }
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
-}
 
 async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;

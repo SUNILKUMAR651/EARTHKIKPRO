@@ -845,6 +845,10 @@ batchRouter.post('/batches/:id/retry-failed', requireAuth, async (req: AuthReque
   try {
     const profile = req.profile!;
     const batchId = parseInt(String(req.params.id), 10);
+    if (!Number.isInteger(batchId) || batchId <= 0) {
+      res.status(400).json({ error: 'Invalid batch ID.' });
+      return;
+    }
     const [batch] = await db
       .select()
       .from(batches)

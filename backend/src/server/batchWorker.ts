@@ -1,3 +1,4 @@
+import '../lib/loadEnv.ts';
 import crypto from 'node:crypto';
 import type { Response } from 'express';
 import { and, asc, eq, inArray } from 'drizzle-orm';
@@ -367,11 +368,12 @@ async function solveSingleWithFallback(params: {
     if (state.cancelled) break;
     const startedAt = Date.now();
     try {
+      const normalizedProvider = (batch.aiProvider || 'gemini').trim().toLowerCase() || 'gemini';
       // Alternate Gemini models across retries to leverage independent RPM quotas
       const alternateModel =
         batch.aiModel === 'gemini-3.5-flash-lite' ? 'gemini-4-hydrogen' : 'gemini-3.5-flash-lite';
       const effectiveModelId =
-        batch.aiProvider === 'gemini' && attempt % 2 === 0 ? alternateModel : batch.aiModel;
+        normalizedProvider === 'gemini' && attempt % 2 === 0 ? alternateModel : batch.aiModel;
 
       const result = await solveMCQWithAI({
         originalNumber: question.originalNumber,
@@ -384,7 +386,7 @@ async function solveSingleWithFallback(params: {
         optionFormat: batch.optionFormat,
         mathNotation: batch.mathNotation,
         sourceCitationRequired: batch.sourceCitationRequired,
-        providerSlug: batch.aiProvider,
+        providerSlug: normalizedProvider,
         modelId: effectiveModelId,
         promptTemplateContent: promptContent,
       });
@@ -482,8 +484,10 @@ async function runWorkerLoop(params: {
       promptContent = tpl?.content;
     }
 
+    const normalizedProvider = (batch.aiProvider || 'gemini').trim().toLowerCase() || 'gemini';
+    const providerEnvKey = (process.env[`${normalizedProvider.toUpperCase()}_API_KEY`] || '').trim();
     // Pack 5 MCQs per Gemini API call — optimal balance of speed, JSON reliability, and low RPM
-    const useChunking = batch.aiProvider === 'gemini' || !process.env[`${batch.aiProvider.toUpperCase()}_API_KEY`];
+    const useChunking = normalizedProvider === 'gemini' || !providerEnvKey;
     const chunkSize = useChunking ? 5 : 1;
     const chunks = splitIntoChunks(questionIds, chunkSize);
 
@@ -579,7 +583,7 @@ async function runWorkerLoop(params: {
                 optionFormat: batch.optionFormat,
                 mathNotation: batch.mathNotation,
                 sourceCitationRequired: batch.sourceCitationRequired,
-                providerSlug: 'gemini',
+                providerSlug: normalizedProvider,
                 modelId: modelForChunk,
                 promptTemplateContent: promptContent,
               });

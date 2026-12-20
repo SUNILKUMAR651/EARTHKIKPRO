@@ -10,20 +10,25 @@ const repoRoot = path.resolve(__dirname, '../../..');
 
 const PLACEHOLDER_RE = /^(MY_GEMINI_API_KEY|MY_APP_URL|YOUR_.*|PLACEHOLDER.*|REPLACE_.*)$/i;
 
+const loadedFiles: string[] = [];
+
 function applyEnvFile(filePath: string) {
   if (!fs.existsSync(filePath)) return;
   try {
     const parsed = dotenv.parse(fs.readFileSync(filePath, 'utf8'));
+    loadedFiles.push(filePath);
     for (const [key, rawVal] of Object.entries(parsed)) {
-      const value = rawVal.trim();
+      const value = rawVal.replace(/^\uFEFF/, '').trim();
       if (!value || PLACEHOLDER_RE.test(value)) continue;
-      const existing = process.env[key]?.trim();
+      const existing = process.env[key]?.replace(/^\uFEFF/, '').trim();
       if (!existing || PLACEHOLDER_RE.test(existing)) {
         process.env[key] = value;
       }
     }
-  } catch {
-    // Ignore unreadable .env files safely
+  } catch (err) {
+    const code =
+      err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code) : 'ERROR';
+    console.warn(`[env] Could not read ${filePath} (${code}).`);
   }
 }
 
@@ -43,4 +48,19 @@ const candidates = [
 
 for (const candidate of new Set(candidates)) {
   applyEnvFile(candidate);
+}
+
+const hasGeminiKey = Boolean(
+  [process.env['GEMINI_API_KEY'], process.env['GOOGLE_API_KEY'], process.env['GOOGLE_GENAI_API_KEY']].find(
+    (v) => {
+      const clean = (v || '').replace(/^\uFEFF/, '').trim().replace(/^(['"])(.*)\1$/, '$2').trim();
+      return clean.length >= 8 && !PLACEHOLDER_RE.test(clean);
+    },
+  ),
+);
+
+if (!hasGeminiKey && process.env['NODE_ENV'] === 'production') {
+  console.warn(
+    `[env] GEMINI_API_KEY is missing or placeholder in production (files loaded: ${loadedFiles.join(', ') || 'none'}).`,
+  );
 }

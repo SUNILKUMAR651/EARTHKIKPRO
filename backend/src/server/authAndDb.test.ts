@@ -170,6 +170,14 @@ describe('Gemini API key resolution', () => {
 
       process.env['GOOGLE_GENAI_API_KEY'] = 'AIzaSyGenaiKey987654321';
       assert.equal(resolveGeminiApiKey(), 'AIzaSyGenaiKey987654321');
+
+      delete process.env['GOOGLE_API_KEY'];
+      delete process.env['GOOGLE_GENAI_API_KEY'];
+      process.env['GEMINI_API_KEY'] = '\uFEFF"AIzaSyQuotedBomKey123456"';
+      assert.equal(resolveGeminiApiKey(), 'AIzaSyQuotedBomKey123456');
+
+      process.env['GEMINI_API_KEY'] = "'AQ.SingleQuotedTestKey123456'";
+      assert.equal(resolveGeminiApiKey(), 'AQ.SingleQuotedTestKey123456');
     } finally {
       if (prevGemini === undefined) delete process.env['GEMINI_API_KEY'];
       else process.env['GEMINI_API_KEY'] = prevGemini;

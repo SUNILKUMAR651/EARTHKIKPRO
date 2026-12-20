@@ -43,7 +43,20 @@ const VALID_GEMINI_MODELS = new Set([
   'gemini-3.5-flash-lite',
 ]);
 
-const PLACEHOLDER_KEY_RE = /^(MY_|YOUR_|PLACEHOLDER|REPLACE_)/i;
+const PLACEHOLDER_KEY_RE = /^(MY_GEMINI_API_KEY|MY_API_KEY|YOUR_.*|PLACEHOLDER.*|REPLACE_.*)$/i;
+
+function normalizeEnvSecret(raw: string | undefined): string {
+  if (!raw) return '';
+  let value = raw.replace(/^\uFEFF/, '').trim();
+  if (
+    value.length >= 2 &&
+    ((value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'")))
+  ) {
+    value = value.slice(1, -1).trim();
+  }
+  return value;
+}
 
 export function resolveGeminiApiKey(): string | null {
   const candidates = [
@@ -52,16 +65,16 @@ export function resolveGeminiApiKey(): string | null {
     process.env['GOOGLE_GENAI_API_KEY'],
   ];
   for (const raw of candidates) {
-    const trimmed = raw?.trim();
-    if (!trimmed || trimmed.length < 8 || PLACEHOLDER_KEY_RE.test(trimmed)) {
+    const value = normalizeEnvSecret(raw);
+    if (!value || value.length < 8 || PLACEHOLDER_KEY_RE.test(value)) {
       continue;
     }
-    return trimmed;
+    return value;
   }
   return null;
 }
 
-function getGeminiClient(): GoogleGenAI {
+export function getGeminiClient(): GoogleGenAI {
   const apiKey = resolveGeminiApiKey();
   if (!apiKey) {
     throw new AIProviderError(

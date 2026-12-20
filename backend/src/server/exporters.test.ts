@@ -839,17 +839,39 @@ test('formats all questions consistently as Q1. / 1 2 3 4 / A. B. C. D. / Answer
   assert.ok(mdOut.includes('- **A.** '), 'MD must use A.');
   assert.ok(mdOut.includes('**Answer :** A'), 'MD must use Answer : A');
 
-  const docxOut = await generateExportFile([stmtItem], { ...baseCfg, format: 'docx' });
+  const docxOut = await generateExportFile([stmtItem], {
+    ...baseCfg,
+    title: 'BPSC & General Studies Practice Set',
+    headerText: 'BPSC & General Studies Practice Set',
+    watermarkText: 'Earthpuls',
+    footerText: 'Exported from Earthpuls',
+    format: 'docx',
+  });
   const { value: docxText } = await mammoth.extractRawText({ buffer: docxOut.buffer });
   assert.ok(docxText.includes('Q1. '), 'DOCX must use Q1.');
   assert.ok(docxText.includes('1 पहला कथन'), 'DOCX must include statement 1');
   assert.ok(docxText.includes('A. केवल 1 और 2'), 'DOCX must use A.');
   assert.ok(docxText.includes('Answer : A'), 'DOCX must use Answer : A');
+  assert.ok(!docxText.includes('BPSC & General Studies Practice Set'), 'DOCX must NOT render title banner');
+  assert.ok(!docxText.includes('With Answers & Point-wise Solutions'), 'DOCX must NOT render subtitle banner');
 
-  const pdfOut = await generateExportFile([stmtItem], { ...baseCfg, format: 'pdf' });
+  const docxZipEntries = Object.keys((await (await import('jszip')).default.loadAsync(docxOut.buffer)).files);
+  assert.ok(!docxZipEntries.some((name) => name.includes('word/header')), 'DOCX must NOT include running header XML');
+
+  const pdfOut = await generateExportFile([stmtItem], {
+    ...baseCfg,
+    title: 'BPSC & General Studies Practice Set',
+    headerText: 'Earthpuls — Official Practice Set',
+    watermarkText: 'Earthpuls',
+    format: 'pdf',
+  });
   const extracted = await extractText(new Uint8Array(pdfOut.buffer), { mergePages: true });
   const pdfText = Array.isArray(extracted.text) ? extracted.text.join('\n') : String(extracted.text || '');
   assert.ok(pdfText.includes('Q1.'), 'PDF must use Q1.');
   assert.ok(pdfText.includes('A.'), 'PDF must use A.');
   assert.ok(pdfText.includes('Answer : A'), 'PDF must use Answer : A');
+  assert.ok(!pdfText.includes('BPSC & General Studies Practice Set'), 'PDF must NOT render title banner text');
+  assert.ok(!pdfText.includes('Official Practice Set'), 'PDF must NOT render top running header text');
+  assert.ok(!pdfText.includes('With Answers'), 'PDF must NOT render subtitle banner text');
+  assert.ok(!pdfText.includes('Exported from Earthpuls'), 'PDF must NOT render branded footer text');
 });

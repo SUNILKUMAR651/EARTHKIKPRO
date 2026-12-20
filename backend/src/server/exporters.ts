@@ -6,7 +6,6 @@ import {
   BorderStyle,
   Document,
   Footer,
-  Header,
   ImageRun,
   Packer,
   PageBreak,
@@ -350,27 +349,8 @@ async function generateFastUnicodePdf(
       }
     };
 
-    // Title Banner
-    const titleText = cleanPdfText(config.title || 'Practice Question Set');
-    doc.rect(marginX, 42, contentWidth, 3).fill('#0D9488');
-    doc.y = 51;
-
-    drawRichPdfText(titleText, marginX, doc.y, {
-      width: contentWidth,
-      fontSize: 15,
-      color: '#0F172A',
-      bold: true,
-    });
-
-    const subtitle = `${items.length} Questions${config.includeAnswers && !config.separateAnswerKey ? '  •  With Answers' : ''}${config.includeExplanations && !config.separateAnswerKey ? ' & Explanations' : ''}${config.separateAnswerKey ? '  •  Separate Answer Key' : ''}`;
-    drawRichPdfText(subtitle, marginX, doc.y + 2, {
-      width: contentWidth,
-      fontSize: 8.8,
-      color: '#64748B',
-    });
-
-    doc.moveTo(marginX, doc.y + 6).lineTo(pageWidth - marginX, doc.y + 6).lineWidth(0.6).strokeColor('#CBD5E1').stroke();
-    doc.y += 14;
+    // Start directly with questions (no title banner, subtitle, or header clutter)
+    doc.y = 42;
 
     // Questions Loop
     items.forEach((q, i) => {
@@ -913,52 +893,23 @@ async function generateFastUnicodePdf(
       }
     }
 
-    // Apply running header, watermark, footer, and page numbers across all buffered pages
+    // Apply minimal page numbers only when enabled (no header, watermark, or branded footer text)
     const range = doc.bufferedPageRange();
     const totalPages = range.count;
-    const headerStr = cleanPdfText(config.headerText || '');
-    const footerStr = cleanPdfText(config.footerText || 'Exported from Earthpuls');
-    const watermarkStr = cleanPdfText(config.watermarkText || '');
 
-    for (let p = 0; p < totalPages; p++) {
-      doc.switchToPage(range.start + p);
-      const savedMargins = { ...doc.page.margins };
-      doc.page.margins = { top: 0, bottom: 0, left: 0, right: 0 };
+    if (config.showPageNumbers) {
+      for (let p = 0; p < totalPages; p++) {
+        doc.switchToPage(range.start + p);
+        const savedMargins = { ...doc.page.margins };
+        doc.page.margins = { top: 0, bottom: 0, left: 0, right: 0 };
 
-      if (headerStr) {
-        drawRichPdfText(headerStr, marginX, 18, {
-          width: contentWidth * 0.68,
-          fontSize: 8.5,
-          color: '#64748B',
-          lineBreak: false,
-        });
-      }
-      if (watermarkStr) {
-        drawRichPdfText(watermarkStr, marginX, 18, {
-          width: contentWidth,
-          fontSize: 8.5,
-          color: '#94A3B8',
-          align: 'right',
-          lineBreak: false,
-        });
-      }
+        doc
+          .moveTo(marginX, pageHeight - 32)
+          .lineTo(pageWidth - marginX, pageHeight - 32)
+          .lineWidth(0.5)
+          .strokeColor('#E2E8F0')
+          .stroke();
 
-      doc
-        .moveTo(marginX, pageHeight - 32)
-        .lineTo(pageWidth - marginX, pageHeight - 32)
-        .lineWidth(0.5)
-        .strokeColor('#E2E8F0')
-        .stroke();
-
-      if (footerStr) {
-        drawRichPdfText(footerStr, marginX, pageHeight - 23, {
-          width: contentWidth * 0.72,
-          fontSize: 8.5,
-          color: '#64748B',
-          lineBreak: false,
-        });
-      }
-      if (config.showPageNumbers) {
         const pageLabel = `Page ${p + 1} of ${totalPages}`;
         drawRichPdfText(pageLabel, marginX, pageHeight - 23, {
           width: contentWidth,
@@ -967,8 +918,9 @@ async function generateFastUnicodePdf(
           align: 'right',
           lineBreak: false,
         });
+
+        doc.page.margins = savedMargins;
       }
-      doc.page.margins = savedMargins;
     }
 
     doc.end();
@@ -1156,8 +1108,6 @@ export async function generateExportFile(
 
   if (config.format === 'txt') {
     const lines: string[] = [];
-    if (config.headerText) lines.push(config.headerText, '='.repeat(60), '');
-    lines.push(config.title, '');
 
     items.forEach((q, i) => {
       const num = getDisplayNum(q, i, config.numberingMode);
@@ -1231,7 +1181,6 @@ export async function generateExportFile(
       }
     }
 
-    if (config.footerText) lines.push('', config.footerText);
     return {
       buffer: Buffer.from(lines.join('\n'), 'utf8'),
       mimeType: 'text/plain; charset=utf-8',
@@ -1241,8 +1190,6 @@ export async function generateExportFile(
 
   if (config.format === 'md') {
     const lines: string[] = [];
-    if (config.headerText) lines.push(`> ${config.headerText}`, '');
-    lines.push(`# ${config.title}`, '');
 
     items.forEach((q, i) => {
       const num = getDisplayNum(q, i, config.numberingMode);
@@ -1304,7 +1251,6 @@ export async function generateExportFile(
       }
     }
 
-    if (config.footerText) lines.push('', `*${config.footerText}*`);
     return {
       buffer: Buffer.from(lines.join('\n'), 'utf8'),
       mimeType: 'text/markdown; charset=utf-8',
@@ -1474,13 +1420,8 @@ export async function generateExportFile(
 </style>
 </head>
 <body>
-  <header>
-    <h1>${escapeHtml(config.title)}</h1>
-    <span class="header-note">${escapeHtml(config.headerText)}</span>
-  </header>
   ${bodyQuestions}
   ${keySection}
-  <footer>${escapeHtml(config.footerText || 'Exported from Earthpuls')}</footer>
 </body>
 </html>`;
     return {
@@ -1711,40 +1652,7 @@ export async function generateExportFile(
 
     const children: Array<Paragraph | Table> = [];
 
-    // Document Title Banner
-    const cleanTitle = cleanPdfText(config.title || 'Practice Question Set');
-    children.push(
-      new Paragraph({
-        alignment: AlignmentType.CENTER,
-        children: makeRuns(cleanTitle, { bold: true, size: 32, color: '0F172A' }),
-        spacing: { before: 0, after: 80 },
-      }),
-    );
-
-    const subtitleParts = [
-      `${items.length} Questions`,
-      config.separateAnswerKey
-        ? config.includeExplanations
-          ? 'Answer Key + Point-wise Discussion'
-          : 'Separate Answer Key'
-        : config.includeExplanations
-          ? 'With Answers & Point-wise Solutions'
-          : config.includeAnswers
-            ? 'With Answers'
-            : 'Question Paper',
-    ];
-    children.push(
-      new Paragraph({
-        alignment: AlignmentType.CENTER,
-        children: makeRuns(subtitleParts.join('  •  '), { size: 19, color: '475569' }),
-        border: {
-          bottom: { style: BorderStyle.SINGLE, size: 12, color: '0D9488', space: 8 },
-        },
-        spacing: { after: 240 },
-      }),
-    );
-
-    // Part 1: Questions
+    // Part 1: Questions directly (no title banner, subtitle, or divider clutter)
     items.forEach((q, i) => {
       const num = getDisplayNum(q, i, config.numberingMode);
       const stemBlocks = parseQuestionStemBlocks(cleanPdfText(q.questionText));
@@ -2017,15 +1925,10 @@ export async function generateExportFile(
       }
     }
 
-    const headerParts = [config.headerText, config.watermarkText]
-      .map((s) => cleanPdfText(s || ''))
-      .filter(Boolean);
-    const footerLabel = cleanPdfText(config.footerText || 'Exported from Earthpuls');
-
-    const footerRuns: TextRun[] = [...makeRuns(footerLabel, { size: 17, color: '64748B' })];
+    const footerRuns: TextRun[] = [];
     if (config.showPageNumbers) {
       footerRuns.push(
-        ...makeRuns('   |   Page ', { size: 17, color: '64748B' }),
+        ...makeRuns('Page ', { size: 17, color: '64748B' }),
         new TextRun({ children: [PageNumber.CURRENT], font: 'Calibri', size: 17, color: '64748B' }),
         ...makeRuns(' of ', { size: 17, color: '64748B' }),
         new TextRun({ children: [PageNumber.TOTAL_PAGES], font: 'Calibri', size: 17, color: '64748B' }),
@@ -2038,42 +1941,28 @@ export async function generateExportFile(
           properties: {
             page: {
               margin: {
-                top: 1008,
-                bottom: 1008,
-                left: 1008,
-                right: 1008,
+                top: 864,
+                bottom: 864,
+                left: 864,
+                right: 864,
               },
             },
           },
-          headers:
-            headerParts.length > 0
-              ? {
-                  default: new Header({
-                    children: [
-                      new Paragraph({
-                        alignment: AlignmentType.RIGHT,
-                        children: makeRuns(headerParts.join('  •  '), { size: 17, color: '64748B' }),
-                        border: {
-                          bottom: { style: BorderStyle.SINGLE, size: 4, color: 'E2E8F0', space: 4 },
-                        },
-                      }),
-                    ],
-                  }),
-                }
-              : undefined,
-          footers: {
-            default: new Footer({
-              children: [
-                new Paragraph({
-                  alignment: AlignmentType.CENTER,
-                  children: footerRuns,
-                  border: {
-                    top: { style: BorderStyle.SINGLE, size: 4, color: 'E2E8F0', space: 4 },
-                  },
+          footers: config.showPageNumbers
+            ? {
+                default: new Footer({
+                  children: [
+                    new Paragraph({
+                      alignment: AlignmentType.CENTER,
+                      children: footerRuns,
+                      border: {
+                        top: { style: BorderStyle.SINGLE, size: 4, color: 'E2E8F0', space: 4 },
+                      },
+                    }),
+                  ],
                 }),
-              ],
-            }),
-          },
+              }
+            : undefined,
           children,
         },
       ],

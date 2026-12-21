@@ -53,6 +53,7 @@ export const BatchMonitorPage: React.FC<BatchMonitorPageProps> = ({
   const [diagramBusyId, setDiagramBusyId] = useState<number | null>(null);
   const [diagramMode, setDiagramMode] = useState<SolutionVisualMode>('auto');
   const [expandedId, setExpandedId] = useState<number | null>(null);
+  const [statusFilter, setStatusFilter] = useState<'all' | 'completed' | 'failed' | 'pending'>('all');
   const [error, setError] = useState<string | null>(null);
   const lastSyncedKeyRef = useRef<string>('');
 
@@ -231,8 +232,33 @@ export const BatchMonitorPage: React.FC<BatchMonitorPageProps> = ({
     ['pending', 'queued', 'processing', 'retrying'].includes(q.processingStatus),
   ).length;
   const processedCount = batch.completedQuestions + batch.failedQuestions;
-  const progressPct =
-    batch.totalQuestions > 0 ? Math.round((processedCount / batch.totalQuestions) * 100) : 0;
+  const completedPct =
+    batch.totalQuestions > 0 ? Math.round((batch.completedQuestions / batch.totalQuestions) * 100) : 0;
+  const failedPct =
+    batch.totalQuestions > 0 ? Math.round((batch.failedQuestions / batch.totalQuestions) * 100) : 0;
+
+  // Group failed questions by error message so users immediately see the exact root cause
+  const failureReasonCounts = new Map<string, number>();
+  for (const q of questions) {
+    if (q.processingStatus === 'failed') {
+      const reason = (q.lastError || 'Unknown processing error.').trim();
+      failureReasonCounts.set(reason, (failureReasonCounts.get(reason) || 0) + 1);
+    }
+  }
+  const topFailureReasons = Array.from(failureReasonCounts.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3);
+
+  const filteredQuestions = questions.filter((q) => {
+    if (statusFilter === 'completed') {
+      return q.processingStatus === 'completed' || q.processingStatus === 'needs_review';
+    }
+    if (statusFilter === 'failed') return q.processingStatus === 'failed';
+    if (statusFilter === 'pending') {
+      return ['pending', 'queued', 'processing', 'retrying'].includes(q.processingStatus);
+    }
+    return true;
+  });
 
   const { speedPerMin, estRemainingSec } = estimateBatchThroughput({
     processedCount,
@@ -383,19 +409,36 @@ export const BatchMonitorPage: React.FC<BatchMonitorPageProps> = ({
       {/* Live Progress Summary Panel */}
       <div className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-5">
         <div>
-          <div className="flex items-center justify-between text-sm mb-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-sm mb-2">
             <span className="font-semibold text-slate-900 dark:text-white">
               Overall Progress
             </span>
-            <span className="font-mono tabular-nums font-semibold text-teal-700 dark:text-teal-400">
-              {progressPct}% ({processedCount}/{batch.totalQuestions})
+            <span className="font-mono tabular-nums font-semibold text-sm flex flex-wrap items-center gap-2">
+              <span className={batch.failedQuestions > 0 ? 'text-slate-800 dark:text-slate-100' : 'text-teal-700 dark:text-teal-400'}>
+                {completedPct}% solved ({batch.completedQuestions}/{batch.totalQuestions})
+              </span>
+              {batch.failedQuestions > 0 && (
+                <span className="text-red-600 dark:text-red-400">
+                  · {batch.failedQuestions} failed ({failedPct}%)
+                </span>
+              )}
             </span>
           </div>
-          <div className="h-2.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
-            <div
-              className="h-full bg-[#0D9488] transition-all duration-300"
-              style={{ width: `${progressPct}%` }}
-            />
+          <div className="h-2.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden flex">
+            {completedPct > 0 && (
+              <div
+                className="h-full bg-[#0D9488] transition-all duration-300"
+                style={{ width: `${completedPct}%` }}
+                title={`${batch.completedQuestions} completed`}
+              />
+            )}
+            {failedPct > 0 && (
+              <div
+                className="h-full bg-red-500 transition-all duration-300"
+                style={{ width: `${failedPct}%` }}
+                title={`${batch.failedQuestions} failed`}
+              />
+            )}
           </div>
         </div>
 
@@ -407,24 +450,95 @@ export const BatchMonitorPage: React.FC<BatchMonitorPageProps> = ({
             { label: 'Needs Review', value: String(batch.reviewQuestions), tone: batch.reviewQuestions > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-slate-900 dark:text-white' },
             { label: 'Speed', value: speedPerMin > 0 ? `${speedPerMin}/min` : '—', tone: 'text-slate-900 dark:text-white' },
             { label: 'Est. Remaining', value: estRemainingSec > 0 ? `~${estRemainingSec}s` : '—', tone: 'text-slate-900 dark:text-white' },
-            { label: 'Est. Cost / Retries', value: `$${batch.estimatedCostUsd.toFixed(4)} · ${batch.retryCount}r`, tone: 'text-slate-900 dark:text-white' },
+            { label: 'Cost / Retries', value: `$${batch.estimatedCostUsd.toFixed(4)} (${batch.retryCount}r)`, tone: 'text-slate-900 dark:text-white' },
           ].map((m) => (
-            <div key={m.label}>
-              <div className="text-xs text-slate-500 dark:text-slate-400">{m.label}</div>
-              <div className={`mt-0.5 text-base font-bold font-mono tabular-nums ${m.tone}`}>
+            <div key={m.label} className="min-w-0">
+              <div className="text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">{m.label}</div>
+              <div className={`mt-0.5 text-sm xl:text-base font-bold font-mono tabular-nums whitespace-nowrap ${m.tone}`}>
                 {m.value}
               </div>
             </div>
           ))}
         </div>
+
+        {/* Actionable Failure Diagnosis Banner */}
+        {batch.failedQuestions > 0 && (
+          <div
+            role="alert"
+            className="rounded-lg border border-red-200 dark:border-red-900/70 bg-red-50/90 dark:bg-red-950/35 p-3.5 flex flex-col sm:flex-row sm:items-start justify-between gap-3"
+          >
+            <div className="space-y-1 min-w-0">
+              <div className="text-xs font-semibold text-red-800 dark:text-red-300 flex items-center gap-1.5">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{batch.failedQuestions} of {batch.totalQuestions} question(s) failed to process</span>
+              </div>
+              {topFailureReasons.length > 0 && (
+                <ul className="text-xs text-red-700 dark:text-red-300/90 space-y-0.5 pl-5 list-disc">
+                  {topFailureReasons.map(([reason, count]) => (
+                    <li key={reason} className="break-words">
+                      <span className="font-mono font-semibold">{count}×</span> {reason}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setStatusFilter('failed')}
+                className="px-3 py-1.5 rounded-lg border border-red-300 dark:border-red-800 bg-white dark:bg-slate-900 text-xs font-semibold text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/50 cursor-pointer whitespace-nowrap"
+              >
+                View Failed
+              </button>
+              <button
+                type="button"
+                disabled={busyAction !== null}
+                onClick={() => void runAction('retry-failed')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold disabled:opacity-50 cursor-pointer whitespace-nowrap"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Retry Failed ({batch.failedQuestions})</span>
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Per-Question Live Status List */}
       <div className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
-            Question Processing Queue ({questions.length})
-          </h2>
+        <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+              Question Processing Queue ({filteredQuestions.length})
+            </h2>
+            <div className="flex items-center rounded-lg border border-slate-200 dark:border-slate-700 p-0.5 text-xs">
+              {(
+                [
+                  { id: 'all', label: `All (${questions.length})` },
+                  { id: 'completed', label: `Solved (${batch.completedQuestions})` },
+                  { id: 'failed', label: `Failed (${batch.failedQuestions})` },
+                  { id: 'pending', label: `Pending (${pendingCount})` },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setStatusFilter(tab.id)}
+                  className={`px-2.5 py-1 rounded-md font-medium whitespace-nowrap cursor-pointer ${
+                    statusFilter === tab.id
+                      ? tab.id === 'failed'
+                        ? 'bg-red-600 text-white'
+                        : 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
+                      : tab.id === 'failed' && batch.failedQuestions > 0
+                        ? 'text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          </div>
           <button
             type="button"
             onClick={() => void loadBatch()}
@@ -436,7 +550,12 @@ export const BatchMonitorPage: React.FC<BatchMonitorPageProps> = ({
         </div>
 
         <div className="divide-y divide-slate-200 dark:divide-slate-800">
-          {questions.map((q) => {
+          {filteredQuestions.length === 0 ? (
+            <div className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
+              No questions match this status filter.
+            </div>
+          ) : (
+          filteredQuestions.map((q) => {
             const isOpen = expandedId === q.id;
             return (
               <div key={q.id} className="p-4">
@@ -591,7 +710,7 @@ export const BatchMonitorPage: React.FC<BatchMonitorPageProps> = ({
                 )}
               </div>
             );
-          })}
+          }))}
         </div>
       </div>
     </div>

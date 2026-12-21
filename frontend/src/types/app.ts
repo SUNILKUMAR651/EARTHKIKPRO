@@ -1,6 +1,7 @@
 export type PageId =
   | 'overview'
   | 'new-batch'
+  | 'pyq-solver'
   | 'question-paper-studio'
   | 'mcq-generator'
   | 'batches'

@@ -32,6 +32,8 @@ import {
 import { computeContentHash, parseMCQText, parseStructuredRowsToMCQs } from '../../utils/mcqParser.ts';
 import { extractDiagramsFromExplanation, upsertDiagramInExplanation } from '../../utils/diagramHelper.ts';
 import { ensurePythonSvgServiceRunning, getPythonSvgHealth } from '../pythonSvgClient.ts';
+import { convertHtmlToStructuredText, shouldUseVisionOcrForPdf, validateFileSignature } from '../../utils/docSignature.ts';
+import { scoreParsedQuestionSet } from '../../utils/mcqAccuracy.ts';
 
 export const batchRouter = Router();
 
@@ -39,50 +41,6 @@ const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 25 * 1024 * 1024 },
 });
-
-function decodeHtmlEntities(input: string): string {
-  return input
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;|&apos;/gi, "'")
-    .replace(/&#(\d+);/g, (_, dec) => {
-      const code = Number(dec);
-      return Number.isFinite(code) && code > 0 ? String.fromCodePoint(code) : _;
-    })
-    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => {
-      const code = parseInt(hex, 16);
-      return Number.isFinite(code) && code > 0 ? String.fromCodePoint(code) : _;
-    });
-}
-
-const SUP_DIGIT_MAP: Record<string, string> = {
-  '0': '⁰', '1': '¹', '2': '²', '3': '³', '4': '⁴',
-  '5': '⁵', '6': '⁶', '7': '⁷', '8': '⁸', '9': '⁹',
-  '+': '⁺', '-': '⁻',
-};
-const SUB_DIGIT_MAP: Record<string, string> = {
-  '0': '₀', '1': '₁', '2': '₂', '3': '₃', '4': '₄',
-  '5': '₅', '6': '₆', '7': '₇', '8': '₈', '9': '₉',
-  '+': '₊', '-': '₋',
-};
-
-function inlineHtmlToText(fragment: string): string {
-  const withScripts = fragment
-    .replace(/<br\s*\/?>/gi, ' ')
-    .replace(/<sup[^>]*>([\s\S]*?)<\/sup>/gi, (_, inner: string) => {
-      const plain = inner.replace(/<[^>]+>/g, '').trim();
-      return [...plain].every((c) => SUP_DIGIT_MAP[c]) ? [...plain].map((c) => SUP_DIGIT_MAP[c]).join('') : `^${plain}`;
-    })
-    .replace(/<sub[^>]*>([\s\S]*?)<\/sub>/gi, (_, inner: string) => {
-      const plain = inner.replace(/<[^>]+>/g, '').trim();
-      return [...plain].every((c) => SUB_DIGIT_MAP[c]) ? [...plain].map((c) => SUB_DIGIT_MAP[c]).join('') : plain;
-    })
-    .replace(/<[^>]+>/g, '');
-  return decodeHtmlEntities(withScripts).replace(/\s+/g, ' ').trim();
-}
 
 async function extractDocxCleanText(buffer: Buffer): Promise<string> {
   const [rawRes, htmlRes] = await Promise.all([
@@ -95,88 +53,7 @@ async function extractDocxCleanText(buffer: Buffer): Promise<string> {
     return rawRes.value || '';
   }
 
-  let transformed = html;
-  // Convert <table> rows into tab-separated lines
-  transformed = transformed.replace(/<table[^>]*>([\s\S]*?)<\/table>/gi, (_, tableInner: string) => {
-    const rowLines: string[] = [];
-    const trMatches = tableInner.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/gi);
-    for (const tr of trMatches) {
-      const cells: string[] = [];
-      const cellMatches = tr[1].matchAll(/<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/gi);
-      for (const cell of cellMatches) {
-        cells.push(inlineHtmlToText(cell[1]));
-      }
-      if (cells.some(Boolean)) {
-        rowLines.push(cells.join('\t'));
-      }
-    }
-    return `\n${rowLines.join('\n')}\n`;
-  });
-
-  // Preserve Word ordered list (<ol>) numbers (e.g. 1 ..., 2 ..., 3 ...)
-  transformed = transformed.replace(/<ol[^>]*>([\s\S]*?)<\/ol>/gi, (_, olInner: string) => {
-    let idx = 1;
-    const itemLines: string[] = [];
-    const liMatches = olInner.matchAll(/<li[^>]*>([\s\S]*?)<\/li>/gi);
-    for (const li of liMatches) {
-      const txt = inlineHtmlToText(li[1]);
-      if (txt) {
-        itemLines.push(`${idx} ${txt}`);
-        idx++;
-      }
-    }
-    return `\n${itemLines.join('\n')}\n`;
-  });
-
-  transformed = transformed.replace(/<ul[^>]*>([\s\S]*?)<\/ul>/gi, (_, ulInner: string) => {
-    const itemLines: string[] = [];
-    const liMatches = ulInner.matchAll(/<li[^>]*>([\s\S]*?)<\/li>/gi);
-    for (const li of liMatches) {
-      const txt = inlineHtmlToText(li[1]);
-      if (txt) itemLines.push(`• ${txt}`);
-    }
-    return `\n${itemLines.join('\n')}\n`;
-  });
-
-  // Convert remaining paragraphs/headings/breaks to newlines
-  transformed = transformed
-    .replace(/<\/?(?:p|h[1-6]|div|blockquote)[^>]*>/gi, '\n')
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<sup[^>]*>([\s\S]*?)<\/sup>/gi, (_, inner: string) => {
-      const plain = inner.replace(/<[^>]+>/g, '').trim();
-      return [...plain].every((c) => SUP_DIGIT_MAP[c]) ? [...plain].map((c) => SUP_DIGIT_MAP[c]).join('') : `^${plain}`;
-    })
-    .replace(/<sub[^>]*>([\s\S]*?)<\/sub>/gi, (_, inner: string) => {
-      const plain = inner.replace(/<[^>]+>/g, '').trim();
-      return [...plain].every((c) => SUB_DIGIT_MAP[c]) ? [...plain].map((c) => SUB_DIGIT_MAP[c]).join('') : plain;
-    })
-    .replace(/<[^>]+>/g, '');
-
-  const lines = decodeHtmlEntities(transformed)
-    .split('\n')
-    .map((l) => l.replace(/[ ]{2,}/g, ' ').trimEnd())
-    .filter((l, idx, arr) => l.trim().length > 0 || (idx > 0 && arr[idx - 1].trim().length > 0));
-
-  return lines.join('\n').trim() || rawRes.value || '';
-}
-
-function validateFileSignature(buffer: Buffer, fileName: string): 'pdf' | 'docx' | 'xlsx' | 'csv' | 'txt' | 'image' | null {
-  const ext = fileName.toLowerCase().split('.').pop() || '';
-  if (buffer.length >= 4 && buffer.subarray(0, 4).toString('ascii') === '%PDF') return 'pdf';
-  if (buffer.length >= 4 && buffer[0] === 0x50 && buffer[1] === 0x4b && buffer[2] === 0x03 && buffer[3] === 0x04) {
-    if (ext === 'docx') return 'docx';
-    if (ext === 'xlsx') return 'xlsx';
-  }
-  if (
-    (buffer.length >= 8 && buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47) ||
-    (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) ||
-    (buffer.length >= 12 && buffer.subarray(0, 4).toString('ascii') === 'RIFF' && buffer.subarray(8, 12).toString('ascii') === 'WEBP')
-  ) {
-    return 'image';
-  }
-  if (ext === 'csv') return 'csv';
-  if (ext === 'txt' || ext === 'md') return 'txt';
-  return null;
+  return convertHtmlToStructuredText(html) || rawRes.value || '';
 }
 
 // Parse text or uploaded file into previewable MCQs
@@ -191,8 +68,29 @@ batchRouter.post(
         const kind = validateFileSignature(req.file.buffer, req.file.originalname);
         if (!kind) {
           res.status(400).json({
-            error: 'Unsupported file content. Upload a valid PDF, DOCX, XLSX, CSV, TXT, or PNG/JPG/WEBP image.',
+            error: 'Unsupported file content. Upload a valid PDF, DOCX, DOC (HTML/text), XLSX, CSV, TXT, or PNG/JPG/WEBP image.',
           });
+          return;
+        }
+
+        if (kind === 'doc_legacy') {
+          res.status(400).json({
+            error: 'Legacy binary .doc (Word 97-2003 / RTF) files cannot be read directly. Please save the file as .docx or .pdf in Microsoft Word or Google Docs and upload again.',
+          });
+          return;
+        }
+
+        if (kind === 'doc_html') {
+          const text = convertHtmlToStructuredText(req.file.buffer.toString('utf8'));
+          const parsed = parseMCQText(text);
+          res.json({ rawText: text, questions: parsed, sourceType: 'doc' });
+          return;
+        }
+
+        if (kind === 'doc_text') {
+          const text = req.file.buffer.toString('utf8');
+          const parsed = parseMCQText(text);
+          res.json({ rawText: text, questions: parsed, sourceType: 'doc' });
           return;
         }
 
@@ -300,32 +198,50 @@ batchRouter.post(
         }
 
         if (kind === 'pdf') {
+          let pagesArr: string[] = [];
           let combinedText = '';
           try {
             const pdfResult = await extractText(new Uint8Array(req.file.buffer));
-            const pagesArr = Array.isArray(pdfResult.text) ? pdfResult.text : [String(pdfResult.text || '')];
+            pagesArr = Array.isArray(pdfResult.text) ? pdfResult.text : [String(pdfResult.text || '')];
             combinedText = pagesArr
               .map((p, idx) => `--- Page ${idx + 1} ---\n${p}`)
               .join('\n\n')
               .trim();
           } catch {
+            pagesArr = [];
             combinedText = '';
           }
 
-          // Fallback to Gemini Vision OCR if PDF is scanned (very little embedded text)
-          if (combinedText.replace(/---\s*Page\s+\d+\s*---/g, '').trim().length < 40) {
-            const ocr = await extractDocumentWithVisionOCR({
-              base64Data: req.file.buffer.toString('base64'),
-              mimeType: 'application/pdf',
-              fileName: req.file.originalname,
-            });
-            combinedText = ocr.pages
-              .map((p) => `--- Page ${p.pageNumber} ---\n${p.text}`)
-              .join('\n\n');
+          let parsed = combinedText ? parseMCQText(combinedText) : [];
+          let sourceType = 'pdf';
+
+          // Automatically fall back to Vision OCR for scanned, watermarked, garbled-font, or low-option 2-column PDFs
+          if (shouldUseVisionOcrForPdf(pagesArr, parsed)) {
+            try {
+              const ocr = await extractDocumentWithVisionOCR({
+                base64Data: req.file.buffer.toString('base64'),
+                mimeType: 'application/pdf',
+                fileName: req.file.originalname,
+              });
+              const ocrText = ocr.pages
+                .map((p) => `--- Page ${p.pageNumber} ---\n${p.text}`)
+                .join('\n\n');
+              const ocrParsed = parseMCQText(ocrText);
+              if (
+                parsed.length === 0 ||
+                scoreParsedQuestionSet(ocrParsed) >= scoreParsedQuestionSet(parsed)
+              ) {
+                combinedText = ocrText;
+                parsed = ocrParsed;
+                sourceType = 'pdf_ocr';
+              }
+            } catch (ocrErr) {
+              // Keep embedded text parse if OCR is temporarily unavailable and we already extracted something
+              if (parsed.length === 0) throw ocrErr;
+            }
           }
 
-          const parsed = parseMCQText(combinedText);
-          res.json({ rawText: combinedText, questions: parsed, sourceType: 'pdf' });
+          res.json({ rawText: combinedText, questions: parsed, sourceType });
           return;
         }
 

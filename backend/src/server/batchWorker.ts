@@ -14,6 +14,7 @@ import {
 } from '../db/schema.ts';
 import { AIProviderError, solveMCQChunkWithAI, solveMCQWithAI, type SolvedMCQOutput } from './aiService.ts';
 import { splitIntoChunks } from '../utils/mcqParser.ts';
+import { isRetryableRateLimitCode } from '../utils/mcqAccuracy.ts';
 
 interface ActiveWorkerState {
   paused: boolean;
@@ -360,11 +361,14 @@ async function solveSingleWithFallback(params: {
   startAttempt?: number;
 }) {
   const { question, batch, promptContent, organizationId, userId, state, startAttempt = 1 } = params;
-  const maxAttempts = 4;
+  const maxAttempts = 5;
   let solved = false;
   let lastErrMessage = '';
+  let lastAttempt = startAttempt;
+  let disableAlternateModel = false;
 
   for (let attempt = startAttempt; attempt <= maxAttempts; attempt++) {
+    lastAttempt = attempt;
     if (state.cancelled) break;
     const startedAt = Date.now();
     try {
@@ -373,7 +377,9 @@ async function solveSingleWithFallback(params: {
       const alternateModel =
         batch.aiModel === 'gemini-3.5-flash-lite' ? 'gemini-4-hydrogen' : 'gemini-3.5-flash-lite';
       const effectiveModelId =
-        normalizedProvider === 'gemini' && attempt % 2 === 0 ? alternateModel : batch.aiModel;
+        normalizedProvider === 'gemini' && !disableAlternateModel && attempt % 2 === 0
+          ? alternateModel
+          : batch.aiModel;
 
       const result = await solveMCQWithAI({
         originalNumber: question.originalNumber,
@@ -424,6 +430,11 @@ async function solveSingleWithFallback(params: {
         durationMs,
       });
 
+      if (aiErr.code === 'unsupported_model' && !disableAlternateModel && attempt < maxAttempts && !state.cancelled) {
+        disableAlternateModel = true;
+        continue;
+      }
+
       if (aiErr.retryable && attempt < maxAttempts && !state.cancelled) {
         await db
           .update(questions)
@@ -435,11 +446,10 @@ async function solveSingleWithFallback(params: {
           })
           .where(eq(questions.id, question.id));
 
-        const baseDelay =
-          aiErr.code === 'rate_limited'
-            ? Math.min(2500 * Math.pow(2, attempt - 1), 12000)
-            : Math.min(1000 * Math.pow(2, attempt - 1), 5000);
-        const jitter = Math.floor(Math.random() * 500);
+        const baseDelay = isRetryableRateLimitCode(aiErr.code)
+          ? Math.min(4000 * Math.pow(2, attempt - 1), 24000)
+          : Math.min(1200 * Math.pow(2, attempt - 1), 6000);
+        const jitter = Math.floor(Math.random() * 800);
         await sleep(baseDelay + jitter);
         continue;
       }
@@ -452,6 +462,7 @@ async function solveSingleWithFallback(params: {
       .update(questions)
       .set({
         processingStatus: 'failed',
+        retryAttempts: lastAttempt,
         lastError: lastErrMessage || 'Question failed after maximum retry attempts.',
         updatedAt: new Date(),
       })
@@ -486,14 +497,14 @@ async function runWorkerLoop(params: {
 
     const normalizedProvider = (batch.aiProvider || 'gemini').trim().toLowerCase() || 'gemini';
     const providerEnvKey = (process.env[`${normalizedProvider.toUpperCase()}_API_KEY`] || '').trim();
-    // Pack 5 MCQs per Gemini API call — optimal balance of speed, JSON reliability, and low RPM
+    // Pack 3 MCQs per Gemini API call — optimal accuracy, zero truncation, and low RPM failures
     const useChunking = normalizedProvider === 'gemini' || !providerEnvKey;
-    const chunkSize = useChunking ? 5 : 1;
+    const chunkSize = useChunking ? 3 : 1;
     const chunks = splitIntoChunks(questionIds, chunkSize);
 
-    // Keep chunked concurrency rate-limit-safe (max 3 simultaneous 10-question waves = 30 Qs in flight)
+    // Keep chunked concurrency rate-limit-safe (max 2 simultaneous 3-question waves = 6 Qs in flight)
     const workerCount = useChunking
-      ? Math.min(Math.max(1, concurrency), 3, chunks.length)
+      ? Math.min(Math.max(1, concurrency), 2, chunks.length)
       : Math.min(Math.max(1, concurrency), chunks.length);
 
     let chunkCursor = 0;
@@ -596,11 +607,16 @@ async function runWorkerLoop(params: {
                   : new AIProviderError('unknown', err instanceof Error ? err.message : 'Chunk failed', true);
               lastChunkErr = aiErr;
 
+              if (aiErr.code === 'malformed_json' || aiErr.code === 'timeout') {
+                // Split immediately into single-question calls for maximum reliability
+                solvedMap = null;
+                break;
+              }
+
               if (aiErr.retryable && chunkAttempt < 4 && !state.cancelled) {
-                const backoffMs =
-                  aiErr.code === 'rate_limited'
-                    ? Math.min(2500 * Math.pow(2, chunkAttempt - 1), 12000) + Math.floor(Math.random() * 600)
-                    : 1000 * chunkAttempt;
+                const backoffMs = isRetryableRateLimitCode(aiErr.code)
+                  ? Math.min(4000 * Math.pow(2, chunkAttempt - 1), 24000) + Math.floor(Math.random() * 800)
+                  : 1500 * chunkAttempt;
                 sharedCooldownUntil = Math.max(sharedCooldownUntil, Date.now() + backoffMs);
                 await db
                   .update(questions)
@@ -664,8 +680,8 @@ async function runWorkerLoop(params: {
             }
           } else if (!state.cancelled) {
             // Fall back sequentially one by one with live stats recalculation (never fan out on 429)
-            if (lastChunkErr?.code === 'rate_limited') {
-              await sleep(2000);
+            if (isRetryableRateLimitCode(lastChunkErr?.code)) {
+              await sleep(3000);
             }
             for (const row of activeRows) {
               if (state.cancelled) break;

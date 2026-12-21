@@ -11,6 +11,7 @@ import { Sidebar } from './components/Sidebar.tsx';
 import { AuthGate } from './components/AuthGate.tsx';
 import { OverviewPage } from './components/OverviewPage.tsx';
 import { NewBatchPage } from './components/NewBatchPage.tsx';
+import { PyqSolverPage } from './components/PyqSolverPage.tsx';
 import { BookMcqGeneratorPage } from './components/BookMcqGeneratorPage.tsx';
 import { BatchMonitorPage } from './components/BatchMonitorPage.tsx';
 import { BatchesPage } from './components/BatchesPage.tsx';
@@ -33,6 +34,7 @@ import { hasPermission } from './utils/permissions.ts';
 const PAGE_TITLES: Record<PageId, string> = {
   overview: 'Overview',
   'new-batch': 'Create New Batch',
+  'pyq-solver': 'PYQ Paper Solver',
   'question-paper-studio': 'Question Paper Studio',
   'mcq-generator': 'Book & Topic MCQ Generator',
   batches: 'All Batches',
@@ -532,6 +534,12 @@ export default function App() {
             <NewBatchPage
               initialRawText={draftRawText}
               initialTitle={draftTitle}
+              onBatchCreated={(id) => navigate('batch-monitor', id)}
+              onNotify={notify}
+            />
+          )}
+          {activePage === 'pyq-solver' && (
+            <PyqSolverPage
               onBatchCreated={(id) => navigate('batch-monitor', id)}
               onNotify={notify}
             />

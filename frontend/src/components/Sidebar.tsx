@@ -9,6 +9,7 @@ import {
   Cpu,
   Database,
   Download,
+  FileCheck2,
   FileSpreadsheet,
   FileText,
   HelpCircle,
@@ -51,6 +52,7 @@ const NAV_GROUPS: Array<{ title: string; items: NavItem[] }> = [
     items: [
       { id: 'overview', label: 'Overview', icon: LayoutDashboard, permission: 'view_workspace' },
       { id: 'new-batch', label: 'Create New Batch', icon: PlusCircle, permission: 'create_batch' },
+      { id: 'pyq-solver', label: 'PYQ Solver', icon: FileCheck2, permission: 'create_batch' },
       { id: 'question-paper-studio', label: 'Question Paper Studio', icon: FileSpreadsheet, permission: 'view_workspace' },
       { id: 'mcq-generator', label: 'Book / Topic Generator', icon: Sparkles, permission: 'create_batch' },
       { id: 'batches', label: 'All Batches', icon: ListChecks, permission: 'view_workspace' },
